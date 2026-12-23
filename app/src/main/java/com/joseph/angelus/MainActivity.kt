@@ -19,6 +19,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -176,7 +177,8 @@ class MainActivity : Activity() {
 
         val previewButton = btn("지금 바로 종 울려보기", 20f, R.drawable.bg_button_primary, R.color.gold_ink, 64)
         previewButton.setOnClickListener { startPreviewRing() }
-        root.addView(previewButton, root.paramsMatch(topDp = 22, heightPx = dp(64)))
+        // 고정 높이 대신 WRAP_CONTENT + minHeight(64dp) — 큰 글씨 설정에서도 글자가 잘리지 않는다.
+        root.addView(previewButton, root.paramsMatch(topDp = 22))
 
         // ---- 배경음악 선택 ----
         val bgmCard = card()
@@ -207,20 +209,41 @@ class MainActivity : Activity() {
                 setTextColor(getColorStateList(R.color.bgm_text))
                 setTypeface(Typeface.DEFAULT_BOLD)
                 gravity = Gravity.CENTER
+                maxLines = 2
+                includeFontPadding = true
                 setBackgroundResource(R.drawable.bg_bgm_selector)
                 isClickable = true
                 isFocusable = true
-                setPadding(dp(2), dp(4), dp(2), dp(4))
+                // 고정 높이 대신 minHeight + WRAP_CONTENT + 위아래 12dp 여백 → 두 줄 쓰여도 잘리지 않는다.
+                minimumHeight = dp(64)
+                setPadding(dp(6), dp(12), dp(6), dp(12))
                 setOnClickListener {
                     Prefs.setBgm(this@MainActivity, option.first)
                     refreshBgmUi()
                 }
             }
-            val lp = LinearLayout.LayoutParams(0, dp(56), 1f)
+            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             lp.setMargins(dp(4), dp(10), dp(4), 0)
             bgmRow.addView(b, lp)
             bgmButtons[option.first] = b
         }
+        // 세 버튼의 높이를 가장 긴 두 줄 버튼에 맞춰 균형 있게 맞춘다.
+        bgmRow.viewTreeObserver.addOnGlobalLayoutListener(
+            object : ViewTreeObserver.OnGlobalLayoutListener {
+                override fun onGlobalLayout() {
+                    val maxH = bgmButtons.values.maxOfOrNull { it.height } ?: 0
+                    if (maxH <= 0) return
+                    bgmRow.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                    bgmButtons.values.forEach { b ->
+                        if (b.height != maxH) {
+                            val lp = b.layoutParams
+                            lp.height = maxH
+                            b.layoutParams = lp
+                        }
+                    }
+                }
+            }
+        )
         bgmCard.addView(bgmRow)
 
         val bgmHint = tv(
@@ -253,7 +276,7 @@ class MainActivity : Activity() {
                 Toast.LENGTH_SHORT
             ).show()
         }
-        val masterLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48))
+        val masterLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         masterLp.leftMargin = dp(6)
         schedHead.addView(masterButton, masterLp)
         schedCard.addView(schedHead)
@@ -281,14 +304,15 @@ class MainActivity : Activity() {
                 isClickable = true
                 isFocusable = true
                 minWidth = dp(78)
-                setPadding(dp(12), 0, dp(12), 0)
+                minimumHeight = dp(48)
+                setPadding(dp(12), dp(8), dp(12), dp(8))
                 setOnClickListener {
                     Prefs.setSlotEnabled(this@MainActivity, slot, !Prefs.isSlotEnabled(this@MainActivity, slot))
                     AlarmScheduler.scheduleAll(this@MainActivity)
                     refreshAll()
                 }
             }
-            topRow.addView(toggle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)))
+            topRow.addView(toggle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             slotCard.addView(topRow)
 
             val timeView = tv("06:00", 34f, R.color.gold, true).apply {
@@ -330,15 +354,15 @@ class MainActivity : Activity() {
 
         btnNotif = btn("알림 허용", 15f, R.drawable.bg_button_secondary, R.color.gold, 52)
         btnNotif.setOnClickListener { requestNotificationPermission() }
-        permCard.addView(btnNotif, root.paramsMatch(topDp = 10, heightPx = dp(52)))
+        permCard.addView(btnNotif, root.paramsMatch(topDp = 10))
 
         btnExact = btn("정확한 알람 허용", 15f, R.drawable.bg_button_secondary, R.color.gold, 52)
         btnExact.setOnClickListener { openExactAlarmSettings() }
-        permCard.addView(btnExact, root.paramsMatch(topDp = 8, heightPx = dp(52)))
+        permCard.addView(btnExact, root.paramsMatch(topDp = 8))
 
         btnBattery = btn("배터리 최적화 제외", 15f, R.drawable.bg_button_secondary, R.color.gold, 52)
         btnBattery.setOnClickListener { openBatterySettings() }
-        permCard.addView(btnBattery, root.paramsMatch(topDp = 8, heightPx = dp(52)))
+        permCard.addView(btnBattery, root.paramsMatch(topDp = 8))
 
         val permHint = tv(
             "기기가 잠겨 있거나 화면이 꺼져 있어도 정확한 시각에 종이 울리도록,\n위 세 가지를 모두 허용해 주세요.",

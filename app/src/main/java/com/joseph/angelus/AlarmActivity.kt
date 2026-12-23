@@ -22,13 +22,15 @@ import android.widget.TextView
  * 잠금화면 위에 바로 뜨는 알람 화면.
  * - 종이 울리는 중: bg_bell 배경화면 + 큰 버튼 3개(종소리 끄기 · 기도 시작 / 종소리만 끄기 / 실행 멈추기)
  * - 기도 재생 중: bg_prayer 배경화면 + 삼종기도(부활 시기에는 부활 삼종기도) 기도문.
- *   낭송 위치에 맞춰 현재 구절을 황금빛으로 강조하고, 구절이 바뀔 때마다 자동으로 그 구절이
- *   화면 위쪽(약 22% 지점)으로 올라오게 부드럽게 스크롤한다.
+ *   낭송 위치에 맞춰 현재 구절을 황금빛으로 강조하고, 구절이 바뀔 때마다 자동으로 그 구절의
+ *   첫 줄이 화면 맨 위에 딱 붙도록 부드럽게 스크롤한다. 이때 기도문 영역을 넓게 쓰기 위해
+ *   ‘기도 낭송 중’·‘종소리만 끄기’ 버튼은 숨기고 슬림한 ‘실행 멈추기’ 버튼만 남긴다.
  */
 class AlarmActivity : Activity() {
 
     companion object {
-        private const val SCROLL_ANCHOR_RATIO = 0.22f
+        /** 현재 구절을 화면 맨 위에서 살짝 띄우는 여백 (카드 테두리가 잘리지 않을 정도). */
+        private const val SCROLL_TOP_GAP_DP = 4
     }
 
     private lateinit var bgImage: ImageView
@@ -40,6 +42,8 @@ class AlarmActivity : Activity() {
     private lateinit var bellSpacer: View
     private lateinit var prayerScroll: ScrollView
     private lateinit var prayerButton: TextView
+    private lateinit var bellOffButton: TextView
+    private lateinit var stopButton: TextView
 
     private val prayerBlocks = ArrayList<PrayerBlockUi>()
     private var currentBlockIndex = -1
@@ -156,7 +160,7 @@ class AlarmActivity : Activity() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             fitsSystemWindows = true
-            setPadding(dp(22), dp(20), dp(22), dp(16))
+            setPadding(dp(22), dp(14), dp(22), dp(12))
         }
         root.addView(
             content,
@@ -168,26 +172,26 @@ class AlarmActivity : Activity() {
 
         slotPill = tv("삼종기도", 15f, R.color.gold, true, Gravity.CENTER).apply {
             setBackgroundResource(R.drawable.bg_pill)
-            setPadding(dp(16), dp(6), dp(16), dp(6))
+            setPadding(dp(16), dp(4), dp(16), dp(4))
         }
         content.addView(slotPill, content.paramsWrap(gravity = Gravity.CENTER_HORIZONTAL))
 
         titleText = tv(LiturgicalSeason.prayerTitle(), 31f, R.color.cream, true, Gravity.CENTER)
-        content.addView(titleText, content.paramsMatch(topDp = 8))
+        content.addView(titleText, content.paramsMatch(topDp = 4))
 
         stateText = tv("종소리가 울리고 있습니다", 21f, R.color.gold, true, Gravity.CENTER)
-        content.addView(stateText, content.paramsMatch(topDp = 8))
+        content.addView(stateText, content.paramsMatch(topDp = 4))
 
         hintText = tv("", 14f, R.color.cream_muted, false, Gravity.CENTER).apply {
-            setLineSpacing(0f, 1.3f)
+            setLineSpacing(0f, 1.25f)
         }
-        content.addView(hintText, content.paramsMatch(topDp = 6))
+        content.addView(hintText, content.paramsMatch(topDp = 4))
 
         // 가운데 영역: 종소리 중엔 배경화면의 종을 보여 주고, 기도 중엔 기도문을 보여 준다.
         val middleArea = FrameLayout(this)
         val middleLp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-        middleLp.topMargin = dp(8)
-        middleLp.bottomMargin = dp(8)
+        middleLp.topMargin = dp(4)
+        middleLp.bottomMargin = dp(4)
 
         bellSpacer = View(this)
         middleArea.addView(
@@ -202,7 +206,7 @@ class AlarmActivity : Activity() {
             isFillViewport = true
             clipToPadding = false
             setBackgroundResource(R.drawable.bg_verse)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
         }
         val prayerContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         prayerScroll.addView(
@@ -212,7 +216,7 @@ class AlarmActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         )
-        renderPrayer(this, prayerContainer, 16f, easter, highlightable = true).also { blocks ->
+        renderPrayer(this, prayerContainer, 15f, easter, highlightable = true).also { blocks ->
             prayerBlocks.clear()
             prayerBlocks.addAll(blocks)
         }
@@ -237,37 +241,38 @@ class AlarmActivity : Activity() {
         prayerButton.setOnClickListener {
             AlarmService.send(this, AlarmService.ACTION_START_PRAYER)
         }
-        content.addView(prayerButton, content.paramsMatch(topDp = 8, heightPx = dp(72)))
+        // 고정 높이 대신 WRAP_CONTENT + minHeight(72dp)라 큰 글씨 설정에서도 글자가 잘리지 않는다.
+        content.addView(prayerButton, content.paramsMatch(topDp = 6))
 
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val bellOffButton = btn(
+        bellOffButton = btn(
             "종소리만 끄기",
             16f,
             R.drawable.bg_button_secondary,
             R.color.cream,
-            60
+            56
         )
         bellOffButton.setOnClickListener {
             AlarmService.send(this, AlarmService.ACTION_BELL_OFF)
             finish()
         }
-        val stopButton = btn(
+        stopButton = btn(
             "실행 멈추기",
             16f,
             R.drawable.bg_button_danger,
             R.color.danger_text,
-            60
+            56
         )
         stopButton.setOnClickListener {
             AlarmService.send(this, AlarmService.ACTION_STOP_ALL)
             finish()
         }
-        row.addView(bellOffButton, row.paramsWeight(1f, rightDp = 5, heightPx = dp(60)))
-        row.addView(stopButton, row.paramsWeight(1f, leftDp = 5, heightPx = dp(60)))
-        content.addView(row, content.paramsMatch(topDp = 10, heightPx = dp(60)))
+        row.addView(bellOffButton, row.paramsWeight(1f, rightDp = 5))
+        row.addView(stopButton, row.paramsWeight(1f, leftDp = 5))
+        content.addView(row, content.paramsMatch(topDp = 8))
 
         val source = tv(Prayer.SOURCE, 11f, R.color.cream_muted, false, Gravity.CENTER)
-        content.addView(source, content.paramsMatch(topDp = 12))
+        content.addView(source, content.paramsMatch(topDp = 8))
     }
 
     private fun applyState(st: AlarmService.State, label: String) {
@@ -285,6 +290,7 @@ class AlarmActivity : Activity() {
                     "선택한 배경음악으로 ${if (easter) "부활 삼종기도" else "삼종기도"}가 시작됩니다."
                 bellSpacer.visibility = View.VISIBLE
                 prayerScroll.visibility = View.GONE
+                setPrayingControls(false)
                 prayerButton.alpha = 1f
                 prayerButton.isClickable = true
                 prayerButton.text = "종소리 끄기 · 기도 시작"
@@ -294,9 +300,12 @@ class AlarmActivity : Activity() {
                 switchBackground(false)
                 titleText.text = title
                 stateText.text = if (easter) "부활 삼종기도를 바치고 있습니다" else "삼종기도를 바치고 있습니다"
-                hintText.text = "기도 낭송이 끝나면 저절로 멈춥니다.\n‘실행 멈추기’를 누르면 바로 멈춥니다."
+                hintText.text = "기도 낭송이 끝나면 저절로 멈춥니다."
                 bellSpacer.visibility = View.GONE
                 prayerScroll.visibility = View.VISIBLE
+                // 기도문이 최대한 넓게 보이도록 ‘기도 낭송 중’·‘종소리만 끄기’ 버튼은 숨기고
+                // 슬림한 ‘실행 멈추기’ 버튼 하나만 하단에 남긴다.
+                setPrayingControls(true)
                 prayerButton.alpha = 0.45f
                 prayerButton.isClickable = false
                 prayerButton.text = "기도 낭송 중"
@@ -312,6 +321,19 @@ class AlarmActivity : Activity() {
                 stopPulse()
             }
         }
+    }
+
+    /** 기도 낭송 중에는 하단에 ‘실행 멈추기’ 버튼 하나만 슬림하게 남긴다. */
+    private fun setPrayingControls(praying: Boolean) {
+        prayerButton.visibility = if (praying) View.GONE else View.VISIBLE
+        bellOffButton.visibility = if (praying) View.GONE else View.VISIBLE
+        val lp = stopButton.layoutParams as LinearLayout.LayoutParams
+        val margin = dp(if (praying) 0 else 5)
+        if (lp.leftMargin != margin) {
+            lp.leftMargin = margin
+            stopButton.layoutParams = lp
+        }
+        stopButton.minimumHeight = dp(if (praying) 52 else 56)
     }
 
     // ---- 기도문 자동 스크롤 · 현재 구절 강조 ---------------------------------
@@ -349,27 +371,34 @@ class AlarmActivity : Activity() {
             )
         }
 
-        if (changed || forceScroll) scrollBlockIntoView(idx)
+        if (changed || forceScroll) scrollBlockIntoView(idx, smooth = !forceScroll)
     }
 
-    /** 현재 구절이 화면 위쪽(약 22% 지점)에 오도록 부드럽게 자동 스크롤한다. */
-    private fun scrollBlockIntoView(index: Int, attempt: Int = 0) {
+    /**
+     * 현재 구절의 첫 줄이 화면 맨 위에 딱 붙도록 자동 스크롤한다.
+     * (구절을 바꿀 때는 부드럽게, 화면에 막 들어왔을 때는 바로 그 위치로 이동)
+     */
+    private fun scrollBlockIntoView(index: Int, smooth: Boolean = true, attempt: Int = 0) {
         val block = prayerBlocks.getOrNull(index)?.root ?: return
         prayerScroll.post {
             val viewport = prayerScroll.height
             val content = prayerScroll.getChildAt(0)?.height ?: 0
             if (viewport <= 0 || content <= 0) {
                 // 아직 화면 배치가 끝나지 않았으면 잠시 뒤 다시 시도한다.
-                if (attempt < 5) {
-                    prayerScroll.postDelayed({ scrollBlockIntoView(index, attempt + 1) }, 100)
+                if (attempt < 8) {
+                    prayerScroll.postDelayed({ scrollBlockIntoView(index, smooth, attempt + 1) }, 80)
                 }
                 return@post
             }
-            val maxScroll = (content + prayerScroll.paddingTop + prayerScroll.paddingBottom - viewport)
+            val maxScroll = (prayerScroll.paddingTop + content + prayerScroll.paddingBottom - viewport)
                 .coerceAtLeast(0)
-            val anchor = (viewport * SCROLL_ANCHOR_RATIO).toInt()
-            val target = (prayerScroll.paddingTop + block.top - anchor).coerceIn(0, maxScroll)
-            prayerScroll.smoothScrollTo(0, target)
+            val target = (prayerScroll.paddingTop + block.top - dp(SCROLL_TOP_GAP_DP))
+                .coerceIn(0, maxScroll)
+            if (smooth) {
+                prayerScroll.smoothScrollTo(0, target)
+            } else {
+                prayerScroll.scrollTo(0, target)
+            }
         }
     }
 

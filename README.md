@@ -9,14 +9,14 @@
 - **종소리 → 기도 자동 전환**:
   - 정해진 시각(또는 `지금 바로 종 울려보기` 버튼)이 되면 종소리(`bell_loop.mp3`)가 **무한 반복**으로 울립니다.
   - **종소리 끄기 · 기도 시작**: 종소리가 즉시 멈추고 선택한 배경음악의 삼종기도 음성이 바로 재생됩니다.
-  - **기도문 자동 스크롤 · 현재 구절 강조**: 기도 낭송이 진행되면 `AlarmService`가 250ms마다 재생 위치를 알려 주고, `AlarmActivity`가 낭송 시각에 맞는 구절을 은은한 황금빛 테두리로 강조하며 그 구절이 화면 위쪽(약 22% 지점)으로 올라오게 부드럽게 자동 스크롤합니다. 낭송 시각은 voice 트랙 문장 사이의 조용한 구간을 측정해 정한 타임라인(`Prayer.ANGELUS_TIMELINE_MS` 104.25초 구간, `Prayer.REGINA_TIMELINE_MS` 44.05초 구간)을 쓰며, organ/gregorian/voice 세 트랙이 같은 시점에 같은 문장을 읽도록 믹싱되어 있어 파일 종류와 관계없이 같습니다.
+  - **기도문 자동 스크롤 · 현재 구절 강조**: 기도 낭송이 진행되면 `AlarmService`가 250ms마다 재생 위치를 알려 주고, `AlarmActivity`가 낭송 시각에 맞는 구절을 은은한 황금빛 테두리로 강조하며 그 구절의 첫 줄이 화면 맨 위에 딱 붙도록 부드럽게 자동 스크롤합니다. 기도 낭송 중에는 기도문 영역을 최대한 넓게 쓰기 위해 `기도 낭송 중`·`종소리만 끄기` 버튼은 숨기고 슬림한 `실행 멈추기` 버튼 하나만 남깁니다. 낭송 시각은 voice 트랙 문장 사이의 조용한 구간을 측정해 정한 타임라인(`Prayer.ANGELUS_TIMELINE_MS` 104.25초 구간, `Prayer.REGINA_TIMELINE_MS` 44.05초 구간)을 쓰며, organ/gregorian/voice 세 트랙이 같은 시점에 같은 문장을 읽도록 믹싱되어 있어 파일 종류와 관계없이 같습니다.
   - **알람 볼륨 재생**: 종소리와 기도 낭송 모두 `AudioAttributes.USAGE_ALARM`으로 재생합니다. 폰이 진동·무음 모드이거나 미디어 볼륨이 0이어도 알람 볼륨으로 들립니다.
   - **종소리만 끄기**: 기도를 시작하지 않고 종소리만 멈춥니다.
   - **실행 멈추기**: 종소리·기도 음성·서비스 전체를 즉시 멈추고 대기 상태로 돌아갑니다.
 - **배경음악 3종 택1** (`SharedPreferences` 저장): 성당 오르간(`prayer_organ.mp3`), 그레고리오 성가(`prayer_gregorian.mp3`), 목소리만(`prayer_voice.mp3`).
 - **전례 시기 자동 인식(`LiturgicalSeason`)**: Meeus/Jones/Butcher 부활절 계산법(Computus)으로 매년 주님 부활 대축일과 성령 강림 대축일(+49일)을 계산해, 그 기간에는 별도 선택 없이 자동으로 **부활 삼종기도**(기도문·제목·안내 배지·`regina_organ/gregorian/voice.mp3` 음성)로 바뀝니다. 그 밖의 시기에는 일반 삼종기도(`prayer_*.mp3`).
 - **배경화면**: 종이 울리는 중에는 `bg_bell`(성당 종탑의 종), 기도 중·대기 화면에는 `bg_prayer`(촛불 밝힌 성당 내부) 배경화면 + 가독성용 어두운 그라데이션 스크림.
-- **잠금화면/전체화면 알람 UI**: `AlarmActivity`에 `setShowWhenLocked` + `setTurnScreenOn` + `FLAG_KEEP_SCREEN_ON`, 알림의 Full-Screen Intent 사용. 큰 버튼 3개와 삼종기도 기도문(한국천주교주교회의 『가톨릭 기도서』 개정판) 표시.
+- **잠금화면/전체화면 알람 UI**: `AlarmActivity`에 `setShowWhenLocked` + `setTurnScreenOn` + `FLAG_KEEP_SCREEN_ON`, 알림의 Full-Screen Intent 사용. 종소리 중에는 큰 버튼 3개(`종소리 끄기 · 기도 시작` / `종소리만 끄기` / `실행 멈추기`), 기도 낭송 중에는 슬림한 `실행 멈추기` 버튼 하나와 삼종기도 기도문(한국천주교주교회의 『가톨릭 기도서』 개정판)을 표시합니다. 버튼은 고정 높이 대신 `minHeight` + `WRAP_CONTENT`라 큰 글씨 설정에서도 글자가 잘리지 않습니다(v1.2.0).
 - **포그라운드 서비스**: `AlarmService` — `MediaPlayer`(종소리·기도 모두 `USAGE_ALARM`), WakeLock(15분 타임아웃), 알림 액션 버튼, Android 13+ `POST_NOTIFICATIONS`·`SCHEDULE_EXACT_ALARM` 안내/요청.
 - **디자인**: 성당 네이비 `#171C2B` + 촛불 골드 `#E4BE6E` + 크림 텍스트 `#F7F1E3`, 큰 글씨와 48dp 이상 버튼. 앱 아이콘은 황금 종(`mipmap-*/ic_launcher.png`, `ic_launcher_round.png`).
 - **나눔**: 계정·개인정보 없이 오프라인 완전 독립 동작. APK 파일을 가족·교우분께 전달하면 누구나 같은 앱을 설치해 함께 기도할 수 있습니다.
@@ -40,7 +40,7 @@
 ```
 app/src/main/java/com/joseph/angelus/
   MainActivity.kt      메인 화면 (시각 설정, 배경음악, 예약 ON/OFF, 권한 안내, 기도문)
-  AlarmActivity.kt     잠금화면 위 알람 화면 (큰 버튼 3개 + 기도문)
+  AlarmActivity.kt     잠금화면 위 알람 화면 (종소리 중 버튼 3개 · 기도 중에는 실행 멈추기 1개 + 기도문)
   AlarmService.kt      포그라운드 서비스 (종소리 루프 → 기도 재생)
   AlarmScheduler.kt    AlarmManager.setAlarmClock 예약
   AlarmReceiver.kt     알람 시각 수신 → 서비스 시작 + 다음 날 재예약

@@ -49,7 +49,8 @@ fun Context.btn(
         isClickable = true
         isFocusable = true
         minimumHeight = dp(heightDp)
-        setPadding(dp(12), dp(6), dp(12), dp(6))
+        // 위아래 여백을 넉넉히 두고 WRAP_CONTENT로 배치해 큰 글씨 설정에서도 글자가 잘리지 않는다.
+        setPadding(dp(12), dp(10), dp(12), dp(10))
     }
 
 fun LinearLayout.paramsMatch(
@@ -91,7 +92,8 @@ private fun Context.verseView(
     text: String,
     textColorRes: Int,
     sizeSp: Float,
-    bold: Boolean
+    bold: Boolean,
+    lineSpacing: Float = 1.22f
 ): TextView {
     val ssb = SpannableStringBuilder()
     ssb.append(symbol).append("  ").append(text)
@@ -103,7 +105,7 @@ private fun Context.verseView(
         setTextColor(getColor(textColorRes))
         if (bold) setTypeface(Typeface.DEFAULT_BOLD)
         includeFontPadding = false
-        setLineSpacing(0f, 1.22f)
+        setLineSpacing(0f, lineSpacing)
     }
 }
 
@@ -126,7 +128,8 @@ fun renderPrayer(
         val blockView = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             if (highlightable) {
-                setPadding(ctx.dp(12), ctx.dp(8), ctx.dp(12), ctx.dp(8))
+                // 알람 화면(스크롤 영역)에서는 한 블록이 한눈에 들어오도록 여백을 살짝 줄인다.
+                setPadding(ctx.dp(10), ctx.dp(6), ctx.dp(10), ctx.dp(6))
                 setBackgroundResource(R.drawable.bg_verse_block)
             }
         }
@@ -138,7 +141,8 @@ fun renderPrayer(
                 text = verse.text,
                 textColorRes = R.color.cream,
                 sizeSp = sizeSp + 1f,
-                bold = !verse.isResponse
+                bold = !verse.isResponse,
+                lineSpacing = if (highlightable) 1.18f else 1.22f
             )
             textViews.add(v)
             blockView.addView(
@@ -146,7 +150,7 @@ fun renderPrayer(
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = ctx.dp(4) }
+                ).apply { bottomMargin = ctx.dp(if (highlightable) 3 else 4) }
             )
         }
 
@@ -155,10 +159,14 @@ fun renderPrayer(
                 text = block.body
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
                 setTextColor(ctx.getColor(R.color.hail_text))
-                setLineSpacing(0f, 1.35f)
+                setLineSpacing(0f, if (highlightable) 1.28f else 1.35f)
                 includeFontPadding = false
                 setBackgroundResource(R.drawable.bg_verse)
-                setPadding(ctx.dp(12), ctx.dp(10), ctx.dp(12), ctx.dp(10))
+                if (highlightable) {
+                    setPadding(ctx.dp(10), ctx.dp(8), ctx.dp(10), ctx.dp(8))
+                } else {
+                    setPadding(ctx.dp(12), ctx.dp(10), ctx.dp(12), ctx.dp(10))
+                }
             }
             textViews.add(body)
             blockView.addView(
@@ -167,8 +175,8 @@ fun renderPrayer(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    topMargin = ctx.dp(4)
-                    bottomMargin = ctx.dp(4)
+                    topMargin = ctx.dp(if (highlightable) 3 else 4)
+                    bottomMargin = ctx.dp(if (highlightable) 3 else 4)
                 }
             )
         }
@@ -178,7 +186,7 @@ fun renderPrayer(
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = ctx.dp(14) }
+            ).apply { bottomMargin = ctx.dp(if (highlightable) 10 else 14) }
         )
         blocks.add(PrayerBlockUi(blockView, textViews))
     }
