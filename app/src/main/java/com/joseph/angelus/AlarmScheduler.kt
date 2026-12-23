@@ -20,8 +20,9 @@ object AlarmScheduler {
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
-        // 이미 지났거나 30초 이내(방금 울린 시각)면 내일로 넘긴다.
-        if (cal.timeInMillis <= now + 30_000L) {
+        // 이미 지난 시각(방금 울려서 다시 예약하는 경우 포함)이면 내일로 넘긴다.
+        // (이전에는 30초 이내면 무조건 내일로 넘겨서, 알람 30초 전에 앱을 열면 그날 알람을 건너뛰는 문제가 있었다.)
+        if (cal.timeInMillis <= now) {
             cal.add(Calendar.DAY_OF_YEAR, 1)
         }
         return cal.timeInMillis
@@ -62,6 +63,7 @@ object AlarmScheduler {
         )
 
         try {
+            // setAlarmClock = Doze 모드 완전 돌파 + 최고 우선순위 + 상태바 상단 알람 시계 아이콘 표시.
             am.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAt, showPi), pi)
         } catch (e: SecurityException) {
             // 정확한 알람 권한이 아직 없으면 최대한 가깝게라도 예약해 둔다.

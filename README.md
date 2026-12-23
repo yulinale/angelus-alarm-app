@@ -16,7 +16,8 @@
 - **배경음악 3종 택1** (`SharedPreferences` 저장): 성당 오르간(`prayer_organ.mp3`), 그레고리오 성가(`prayer_gregorian.mp3`), 목소리만(`prayer_voice.mp3`). 세 버튼은 가로 3등분이 아니라 **세로 1줄 전체 너비 버튼 3개**로 배치해(간격 8dp, 최소 높이 52dp, 좌측 정렬) 큰 글씨 설정에서도 글자가 잘리지 않으며, 선택된 항목은 골드 배경 + 어두운 글씨 + 우측 `✓`로 표시됩니다(v1.3.0).
 - **전례 시기 자동 인식(`LiturgicalSeason`)**: Meeus/Jones/Butcher 부활절 계산법(Computus)으로 매년 주님 부활 대축일과 성령 강림 대축일(+49일)을 계산해, 그 기간에는 별도 선택 없이 자동으로 **부활 삼종기도**(기도문·제목·안내 배지·`regina_organ/gregorian/voice.mp3` 음성)로 바뀝니다. 그 밖의 시기에는 일반 삼종기도(`prayer_*.mp3`).
 - **배경화면**: 종이 울리는 중에는 `bg_bell`(성당 종탑의 종), 기도 중·대기 화면에는 `bg_prayer`(촛불 밝힌 성당 내부) 배경화면 + 가독성용 어두운 그라데이션 스크림.
-- **잠금화면/전체화면 알람 UI**: `AlarmActivity`에 `setShowWhenLocked` + `setTurnScreenOn` + `FLAG_KEEP_SCREEN_ON`, 알림의 Full-Screen Intent 사용. 종소리 중에는 큰 버튼 3개(`종소리 끄기 · 기도 시작` / `종소리만 끄기` / `실행 멈추기`), 기도 낭송 중에는 슬림한 `실행 멈추기` 버튼 하나와 삼종기도 기도문(한국천주교주교회의 『가톨릭 기도서』 개정판)을 표시합니다. 버튼은 고정 높이 대신 `minHeight` + `WRAP_CONTENT`라 큰 글씨 설정에서도 글자가 잘리지 않습니다(v1.2.0).
+- **잠금화면/전체화면 알람 UI**: `AlarmActivity`에 `setShowWhenLocked` + `setTurnScreenOn` + `FLAG_KEEP_SCREEN_ON`/`SHOW_WHEN_LOCKED`/`TURN_SCREEN_ON`/`DISMISS_KEYGUARD`, 알림의 Full-Screen Intent 사용. 종소리 중에는 큰 버튼 3개(`종소리 끄기 · 기도 시작` / `종소리만 끄기` / `실행 멈추기`), 기도 낭송 중에는 슬림한 `실행 멈추기` 버튼 하나와 삼종기도 기도문(한국천주교주교회의 『가톨릭 기도서』 개정판)을 표시합니다. 버튼은 고정 높이 대신 `minHeight` + `WRAP_CONTENT`라 큰 글씨 설정에서도 글자가 잘리지 않습니다(v1.2.0).
+- **잠금화면 즉시 실행 보강(v1.4.0)**: 갤럭시(Android 14+ One UI)에서 화면이 꺼진 잠금화면에 종소리 화면이 뜨지 않던 문제를 고치기 위해 ① `AlarmReceiver`가 10초 WakeLock으로 CPU를 보호, ② `AlarmService.handleRing()`이 `SCREEN_BRIGHT_WAKE_LOCK | ACQUIRE_CAUSES_WAKEUP | ON_AFTER_RELEASE` 15초 Screen WakeLock으로 꺼진 액정을 강제 점등, ③ 알림 `IMPORTANCE_HIGH` + `CATEGORY_ALARM` + `VISIBILITY_PUBLIC` + `setFullScreenIntent(full, true)` 유지, ④ `SYSTEM_ALERT_WINDOW` 선언 및 허용 시 `startActivity(AlarmActivity)` 직접 실행, ⑤ `AlarmActivity`가 `super.onCreate()` 전에 창 플래그 적용 · `onResume`/`onNewIntent`에서도 `setTurnScreenOn(true)` 재적용, ⑥ `AlarmScheduler.nextTriggerMillis()`가 알람 30초 전에 앱을 열면 그날 알람을 건너뛰던 버그 수정(이미 지난 경우에만 내일로 이동). 메인 화면 권한 카드에 **전체 화면 알림** · **다른 앱 위에 표시** 버튼과 5개 권한의 `✓ 허용됨` / `! 설정 필요` 상태 표시를 추가했습니다.
 - **정시 알람 시 화면 자동 전환(v1.3.0)**: Android 10+에서는 앱이 앞에 떠 있으면 Full-Screen Intent만으로 화면이 넘어가지 않으므로 3중으로 보완합니다 — ① `MainActivity`가 `onStart`/`onStop`에서 `AlarmService` 상태 리스너를 등록해 `RINGING`/`PRAYING`이 되면 즉시 `AlarmActivity`로 전환, ② `AlarmService.handleRing()`에서 알림 직후 `startActivity(AlarmActivity)` 직접 시도, ③ 알림 Full-Screen Intent 유지. `AlarmActivity`는 `launchMode="singleTop"` · `showWhenLocked="true"` · `turnScreenOn="true"`.
 - **알람 화면 상단 배지(v1.3.0)**: 기도 낭송 중(`PRAYING`)에는 상단 pill 배지를 숨겨 기도문 공간을 넓히고, `미리 듣기`(지금 바로 종 울려보기) 중에도 숨깁니다. 정시 알람 종소리 중에만 `아침 삼종` / `낮 삼종` / `저녁 삼종` 배지가 보입니다.
 - **포그라운드 서비스**: `AlarmService` — `MediaPlayer`(종소리·기도 모두 `USAGE_ALARM`), WakeLock(15분 타임아웃), 알림 액션 버튼, Android 13+ `POST_NOTIFICATIONS`·`SCHEDULE_EXACT_ALARM` 안내/요청.
@@ -30,12 +31,15 @@
 ## 기기에 설치한 뒤 할 일
 
 1. 앱을 열면 **알림 허용**을 묻습니다 → 허용.
-2. 메인 화면의 **권한 · 백그라운드 설정**에서 세 항목을 모두 초록색(✓)으로 만들어 주세요.
+2. 메인 화면의 **권한 · 백그라운드 설정**에서 다섯 항목을 모두 초록색(`✓ 허용됨`)으로 만들어 주세요. 각 버튼을 누르면 해당 설정 화면으로 바로 이동합니다.
+   - **전체 화면 알림** (Android 14+ 필수 — 잠금화면에 종소리 화면을 바로 띄우는 핵심 권한)
+   - **다른 앱 위에 표시** (잠금화면에서 종소리 화면을 직접 띄우는 보조 권한)
    - 알림 허용
    - 정확한 알람 · 리마인더 허용
-   - 배터리 최적화 제외
-3. 종소리·기도 소리가 나도록 **알람 음량**을 올려 두세요(종소리와 기도 낭송 모두 알람 볼륨으로 재생됩니다).
-4. `지금 바로 종 울려보기` 버튼으로 종소리 → `종소리 끄기 · 기도 시작` → 기도 낭송(기도문 자동 스크롤) → `실행 멈추기`를 한 번 확인해 보세요.
+   - 배터리 최적화 제외('제한 없음')
+3. 삼성 갤럭시는 추가로 **설정 > 배터리 > 백그라운드 사용 제한 > ‘중지하지 않는 앱’**(또는 절전 제외 앱)에 `삼종기도`를 넣어 주세요. (기종·One UI 버전에 따라 메뉴 이름이 다를 수 있습니다.)
+4. 종소리·기도 소리가 나도록 **알람 음량**을 올려 두세요(종소리와 기도 낭송 모두 알람 볼륨으로 재생됩니다).
+5. `지금 바로 종 울려보기` 버튼으로 종소리 → `종소리 끄기 · 기도 시작` → 기도 낭송(기도문 자동 스크롤) → `실행 멈추기`를 한 번 확인해 보세요.
 
 ## 구조
 

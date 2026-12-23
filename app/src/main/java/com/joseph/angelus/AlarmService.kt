@@ -1,5 +1,6 @@
 package com.joseph.angelus
 
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -16,6 +17,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.Settings
 import java.util.concurrent.CopyOnWriteArraySet
 
 /**
@@ -42,6 +44,9 @@ class AlarmService : Service() {
         private const val NOTIF_ID = 20261
 
         private const val WAKE_TIMEOUT_MS = 15 * 60 * 1000L
+
+        /** 화면이 꺼진 잠금화면을 깨우는 Screen WakeLock 타임아웃(15초). 이후에는 AlarmActivity의 KEEP_SCREEN_ON이 유지한다. */
+        private const val SCREEN_WAKE_TIMEOUT_MS = 15_000L
 
         /** 기도 낭송 재생 위치를 갱신하는 간격(250ms). AlarmActivity의 현재 구절 강조·자동 스크롤에 쓴다. */
         const val PRAYER_PROGRESS_INTERVAL_MS = 250L
@@ -107,6 +112,7 @@ class AlarmService : Service() {
     private var bellPlayer: MediaPlayer? = null
     private var prayerPlayer: MediaPlayer? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var screenWakeLock: PowerManager.WakeLock? = null
 
     private var currentSlot: Int = 0
     private var currentText: String = "삼종기도"
@@ -154,10 +160,15 @@ class AlarmService : Service() {
         currentText = label
 
         publish(State.RINGING, label)
+
+        // CPU를 깨워 두고(PARTIAL), 꺼진 액정 자체도 강제로 켠다(SCREEN_BRIGHT + ACQUIRE_CAUSES_WAKEUP).
+        acquireWakeLock(WAKE_TIMEOUT_MS)
+        acquireScreenWakeLock()
+
         ensureChannel()
         goForeground(buildNotification(State.RINGING))
         // Android 10+에서는 알림의 Full-Screen Intent가 자동 실행되지 않는 경우가 많아
-        // 서비스에서 직접 알람 화면을 띄워 본다. (앱이 앞에 떠 있거나 권한이 허용되면 바로 열린다. 막히면 조용히 넘어간다.)
+        // 서비스에서 직접 알람 화면을 띄워 본다. (앱이 앞에 떠 있거나 SYSTEM_ALERT_WINDOW가 허용되면 바로 열린다. 막히면 조용히 넘어간다.)
         launchAlarmActivity()
 
         bellPlayer = playRaw(
@@ -167,23 +178,35 @@ class AlarmService : Service() {
             looping = true,
             onDone = null
         )
-
-        acquireWakeLock(WAKE_TIMEOUT_MS)
     }
 
     // ---- 알람 화면 바로 띄우기 -------------------------------------------------
     private fun launchAlarmActivity() {
+        // Android 10+ 백그라운드 Activity 시작 제한: '다른 앱 위에 표시(SYSTEM_ALERT_WINDOW)' 권한이 있거나
+        // 앱이 이미 화면 앞에 있을 때만 직접 startActivity가 허용된다. 그 밖에는 알림의 Full-Screen Intent가 담당한다.
+        if (!Settings.canDrawOverlays(this) && !isAppInForeground()) return
         try {
             val i = Intent(this, AlarmActivity::class.java).apply {
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                        Intent.FLAG_ACTIVITY_NO_USER_ACTION
                 )
                 putExtra(EXTRA_LABEL, currentText)
             }
             startActivity(i)
         } catch (_: Exception) {
+        }
+    }
+
+    private fun isAppInForeground(): Boolean {
+        return try {
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val info = am.runningAppProcesses?.firstOrNull { it.pid == android.os.Process.myPid() }
+            info?.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -246,6 +269,7 @@ class AlarmService : Service() {
         prayerPositionMs = 0L
         prayerDurationMs = 0L
         releaseWakeLock()
+        releaseScreenWakeLock()
         val label = currentText
         publish(State.IDLE, label)
         stopForegroundCompat()
@@ -258,6 +282,7 @@ class AlarmService : Service() {
         prayerPositionMs = 0L
         prayerDurationMs = 0L
         releaseWakeLock()
+        releaseScreenWakeLock()
         if (state != State.IDLE) publish(State.IDLE, currentText)
         super.onDestroy()
     }
@@ -335,7 +360,40 @@ class AlarmService : Service() {
         }
     }
 
+    /**
+     * 꺼져 있는 액정을 강제로 켜는 짧은 Screen WakeLock.
+     * ACQUIRE_CAUSES_WAKEUP 없이 SCREEN_BRIGHT만 잡으면 화면이 켜지지 않으므로 반드시 함께 사용한다.
+     * 타임아웃(15초) 뒤에는 AlarmActivity의 FLAG_KEEP_SCREEN_ON이 화면을 유지한다.
+     */
+    @Suppress("WakelockTimeout", "DEPRECATION")
+    private fun acquireScreenWakeLock() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            val wl = screenWakeLock ?: pm.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                    PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                    PowerManager.ON_AFTER_RELEASE,
+                "angelus:screen"
+            ).also {
+                it.setReferenceCounted(false)
+                screenWakeLock = it
+            }
+            if (wl.isHeld) wl.release()
+            wl.acquire(SCREEN_WAKE_TIMEOUT_MS)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseScreenWakeLock() {
+        try {
+            if (screenWakeLock?.isHeld == true) screenWakeLock?.release()
+        } catch (_: Exception) {
+        }
+    }
+
     // ---- 알림 ---------------------------------------------------------------
+    // 채널은 v1.0.0부터 계속 IMPORTANCE_HIGH(angelus_alarm_channel)로 만들어 왔으므로 ID를 유지한다.
+    // (채널 ID를 바꾸면 기존 사용자의 알림 설정이 새 채널에 이어지지 않는다.)
     private fun ensureChannel() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
@@ -356,7 +414,12 @@ class AlarmService : Service() {
 
     private fun fullScreenIntent(): PendingIntent {
         val i = Intent(this, AlarmActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    Intent.FLAG_ACTIVITY_NO_USER_ACTION
+            )
             putExtra(EXTRA_LABEL, currentText)
         }
         return PendingIntent.getActivity(
@@ -395,6 +458,7 @@ class AlarmService : Service() {
                 }
             )
             .setOngoing(true)
+            .setAutoCancel(false)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -405,6 +469,8 @@ class AlarmService : Service() {
         }
 
         if (st == State.RINGING) {
+            // Android 14+: '전체 화면 알림 허용'이 켜져 있을 때만 잠금화면 위로 이 화면이 바로 뜬다.
+            // (꺼져 있으면 헤드업 알림만 표시된다. MainActivity의 권한 카드에서 1탭으로 켤 수 있다.)
             builder.setFullScreenIntent(full, true)
             builder.addAction(action("종소리 끄기 · 기도 시작", ACTION_START_PRAYER))
             builder.addAction(action("종소리만 끄기", ACTION_BELL_OFF))

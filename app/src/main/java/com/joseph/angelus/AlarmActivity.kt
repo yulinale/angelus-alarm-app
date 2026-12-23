@@ -75,6 +75,8 @@ class AlarmActivity : Activity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // super.onCreate() 전에 창 플래그부터 잡아 화면이 꺼진 잠금화면에서도 즉시 켜지도록 한다.
+        applyWakeFlags()
         super.onCreate(savedInstanceState)
         showOverLockScreen()
         buildUi()
@@ -84,11 +86,14 @@ class AlarmActivity : Activity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
+        // 같은 알람이 다시 들어올 때도 화면 켜기·잠금화면 표시를 다시 보장한다.
+        showOverLockScreen()
         updateLabel(intent?.getStringExtra(AlarmService.EXTRA_LABEL))
     }
 
     override fun onResume() {
         super.onResume()
+        showOverLockScreen()
         AlarmService.addListener(stateListener)
     }
 
@@ -113,14 +118,22 @@ class AlarmActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 27) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
-        } else {
-            @Suppress("DEPRECATION")
-            window.addFlags(
-                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-            )
         }
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        applyWakeFlags()
+    }
+
+    /** 잠금화면 위 표시 + 화면 켜기 + 화면 유지 플래그를 한 번에 건다. */
+    @Suppress("DEPRECATION")
+    private fun applyWakeFlags() {
+        try {
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                    WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
+            )
+        } catch (_: Exception) {
+        }
     }
 
     private fun updateLabel(label: String?, st: AlarmService.State = AlarmService.state) {

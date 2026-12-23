@@ -46,6 +46,8 @@ class MainActivity : Activity() {
     private lateinit var btnNotif: TextView
     private lateinit var btnExact: TextView
     private lateinit var btnBattery: TextView
+    private lateinit var btnFullScreen: TextView
+    private lateinit var btnOverlay: TextView
 
     private val bgmButtons = LinkedHashMap<String, LinearLayout>()
     private val bgmChecks = LinkedHashMap<String, TextView>()
@@ -418,20 +420,31 @@ class MainActivity : Activity() {
         root.addView(permCard, root.paramsMatch(topDp = 14))
         permCard.addView(tv("권한 · 백그라운드 설정", 18f, R.color.cream, true))
 
-        btnNotif = btn("알림 허용", 15f, R.drawable.bg_button_secondary, R.color.gold, 52)
-        btnNotif.setOnClickListener { requestNotificationPermission() }
-        permCard.addView(btnNotif, root.paramsMatch(topDp = 10))
+        // Android 14+ / 삼성 필수: 잠금화면이 꺼져 있어도 종소리 화면을 바로 띄우려면 '전체 화면 알림' 허용이 필요하다.
+        btnFullScreen = btn("전체 화면 알림 · ! 설정 필요", 15f, R.drawable.bg_button_secondary, R.color.gold, 52)
+        btnFullScreen.setOnClickListener { openFullScreenIntentSettings() }
+        permCard.addView(btnFullScreen, root.paramsMatch(topDp = 10))
 
-        btnExact = btn("정확한 알람 허용", 15f, R.drawable.bg_button_secondary, R.color.gold, 52)
+        btnOverlay = btn("다른 앱 위에 표시 · ! 설정 필요", 15f, R.drawable.bg_button_secondary, R.color.gold, 52)
+        btnOverlay.setOnClickListener { openOverlaySettings() }
+        permCard.addView(btnOverlay, root.paramsMatch(topDp = 8))
+
+        btnNotif = btn("알림 허용 · ! 설정 필요", 15f, R.drawable.bg_button_secondary, R.color.gold, 52)
+        btnNotif.setOnClickListener { requestNotificationPermission() }
+        permCard.addView(btnNotif, root.paramsMatch(topDp = 8))
+
+        btnExact = btn("정확한 알람 · ! 설정 필요", 15f, R.drawable.bg_button_secondary, R.color.gold, 52)
         btnExact.setOnClickListener { openExactAlarmSettings() }
         permCard.addView(btnExact, root.paramsMatch(topDp = 8))
 
-        btnBattery = btn("배터리 최적화 제외", 15f, R.drawable.bg_button_secondary, R.color.gold, 52)
+        btnBattery = btn("배터리 최적화 제외('제한 없음') · ! 설정 필요", 15f, R.drawable.bg_button_secondary, R.color.gold, 52)
         btnBattery.setOnClickListener { openBatterySettings() }
         permCard.addView(btnBattery, root.paramsMatch(topDp = 8))
 
         val permHint = tv(
-            "기기가 잠겨 있거나 화면이 꺼져 있어도 정확한 시각에 종이 울리도록,\n위 세 가지를 모두 허용해 주세요.",
+            "기기가 잠겨 있거나 화면이 꺼져 있어도 정확한 시각에 종이 울리고\n" +
+                "잠금화면에 바로 종소리 화면이 뜨도록, 위 다섯 가지를 모두 ✓ 허용됨으로 만들어 주세요.\n" +
+                "버튼을 누르면 해당 설정 화면으로 바로 이동합니다. (특히 전체 화면 알림 · 다른 앱 위에 표시가 잠금화면 표시의 핵심입니다.)",
             12f,
             R.color.cream_muted
         ).apply { setLineSpacing(0f, 1.3f) }
@@ -529,16 +542,74 @@ class MainActivity : Activity() {
                 )
             )
         } catch (e: Exception) {
+            openAppDetailsSettings()
+        }
+    }
+
+    /** 전체 화면 알림 허용(Android 14+): 잠금화면이 꺼진 상태에서도 종소리 화면을 바로 띄우게 해 준다. */
+    private fun openFullScreenIntentSettings() {
+        if (isFullScreenIntentAllowed()) {
+            Toast.makeText(this, "전체 화면 알림이 이미 허용되어 있습니다.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 34) {
             try {
                 startActivity(
                     Intent(
-                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
                         Uri.parse("package:$packageName")
                     )
                 )
+                return
             } catch (_: Exception) {
             }
         }
+        // 설정 화면이 없는 기기에서는 알림 설정 → 앱 정보 순으로 물러난다.
+        try {
+            startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            )
+        } catch (e: Exception) {
+            openAppDetailsSettings()
+        }
+    }
+
+    /** 다른 앱 위에 표시(SYSTEM_ALERT_WINDOW): 잠금화면 상태에서도 종소리 화면을 직접 띄울 수 있게 해 준다. */
+    private fun openOverlaySettings() {
+        if (Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "다른 앱 위에 표시가 이미 허용되어 있습니다.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        } catch (e: Exception) {
+            openAppDetailsSettings()
+        }
+    }
+
+    private fun openAppDetailsSettings() {
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Android 14 미만은 전체 화면 알림이 자동 허용되므로 항상 true로 본다. */
+    private fun isFullScreenIntentAllowed(): Boolean {
+        if (Build.VERSION.SDK_INT < 34) return true
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        return nm.canUseFullScreenIntent()
     }
 
     private fun openBatterySettings() {
@@ -638,13 +709,31 @@ class MainActivity : Activity() {
     private fun refreshPermissionUi() {
         val notifGranted = Build.VERSION.SDK_INT < 33 ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        stylePerm(btnNotif, if (notifGranted) "알림 허용됨 ✓" else "알림 허용 (필수)", notifGranted)
+        stylePerm(
+            btnNotif,
+            "알림 허용 · ${if (notifGranted) "✓ 허용됨" else "! 설정 필요"}",
+            notifGranted
+        )
+
+        val fullScreenGranted = isFullScreenIntentAllowed()
+        stylePerm(
+            btnFullScreen,
+            "전체 화면 알림 · ${if (fullScreenGranted) "✓ 허용됨" else "! 설정 필요"}",
+            fullScreenGranted
+        )
+
+        val overlayGranted = Settings.canDrawOverlays(this)
+        stylePerm(
+            btnOverlay,
+            "다른 앱 위에 표시 · ${if (overlayGranted) "✓ 허용됨" else "! 설정 필요"}",
+            overlayGranted
+        )
 
         val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val exactGranted = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
         stylePerm(
             btnExact,
-            if (exactGranted) "정확한 알람 허용됨 ✓" else "정확한 알람 · 리마인더 허용 (필수)",
+            "정확한 알람 · ${if (exactGranted) "✓ 허용됨" else "! 설정 필요"}",
             exactGranted
         )
 
@@ -652,7 +741,7 @@ class MainActivity : Activity() {
         val batteryIgnored = pm.isIgnoringBatteryOptimizations(packageName)
         stylePerm(
             btnBattery,
-            if (batteryIgnored) "배터리 최적화 제외됨 ✓" else "배터리 최적화 제외 (권장)",
+            "배터리 최적화 제외('제한 없음') · ${if (batteryIgnored) "✓ 허용됨" else "! 설정 필요"}",
             batteryIgnored
         )
     }
