@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="navy">#171C2B</color>
+    <color name="navy_deep">#0F121D</color>
+    <color name="navy_glow">#2A3149</color>
+    <color name="gold">#E4BE6E</color>
+    <color name="gold_deep">#B88A34</color>
+    <color name="gold_ink">#1A160C</color>
+    <color name="cream">#F7F1E3</color>
+    <color name="cream_muted">#C8BEAB</color>
+    <color name="hail_text">#DDD3BF</color>
+    <color name="danger">#D96B66</color>
+    <color name="danger_text">#FFD3D0</color>
+    <color name="ok">#7CC59A</color>
+    <color name="ok_text">#B7EBD0</color>
+    <color name="surface">#12FFFAEE</color>
+    <color name="surface_strong">#1CFFFAEE</color>
+    <color name="border">#33EED498</color>
+    <color name="ic_launcher_background">#171C2B</color>
+</resources>

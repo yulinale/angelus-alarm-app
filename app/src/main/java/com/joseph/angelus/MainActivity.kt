@@ -1,0 +1,506 @@
+package com.joseph.angelus
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlarmManager
+import android.app.TimePickerDialog
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+/** 메인 화면: 종 울리기(테스트), 배경음악 선택, 3개 슬롯 시각 조정, 예약 중단/다시 켜기, 권한 안내, 기도문. */
+class MainActivity : Activity() {
+
+    companion object {
+        private const val REQ_NOTIFICATION = 101
+    }
+
+    private lateinit var clockText: TextView
+    private lateinit var statusBadge: TextView
+    private lateinit var bgmLabel: TextView
+    private lateinit var masterButton: TextView
+    private lateinit var nextText: TextView
+    private lateinit var btnNotif: TextView
+    private lateinit var btnExact: TextView
+    private lateinit var btnBattery: TextView
+
+    private val bgmButtons = LinkedHashMap<String, TextView>()
+    private val slotCards = arrayOfNulls<LinearLayout>(3)
+    private val slotTimeViews = arrayOfNulls<TextView>(3)
+    private val slotToggleViews = arrayOfNulls<TextView>(3)
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val clockFormat = SimpleDateFormat("HH:mm:ss", Locale.KOREA)
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            clockText.text = clockFormat.format(Date())
+            refreshNextText()
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        buildUi()
+        ensureNotificationPermission()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AlarmScheduler.scheduleAll(this)
+        refreshAll()
+        handler.removeCallbacks(ticker)
+        handler.post(ticker)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        handler.removeCallbacks(ticker)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        refreshPermissionUi()
+    }
+
+    // ---- 화면 구성 -----------------------------------------------------------
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setBackgroundResource(R.drawable.bg_card)
+        setPadding(dp(16), dp(16), dp(16), dp(16))
+    }
+
+    private fun buildUi() {
+        val scroll = ScrollView(this).apply {
+            setBackgroundResource(R.drawable.bg_main)
+            isFillViewport = true
+            clipToPadding = false
+        }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(28), dp(20), dp(44))
+        }
+        scroll.addView(root)
+        setContentView(scroll)
+
+        // ---- 헤더 ----
+        clockText = tv("--:--:--", 26f, R.color.gold, true, Gravity.CENTER)
+        root.addView(clockText, root.paramsMatch())
+
+        val title = tv("삼종기도", 38f, R.color.cream, true, Gravity.CENTER)
+        root.addView(title, root.paramsMatch(topDp = 6))
+
+        val sub = tv(
+            "정해진 시간에 종이 계속 울리고,\n종소리를 끄면 바로 기도가 시작됩니다",
+            15f,
+            R.color.cream_muted,
+            false,
+            Gravity.CENTER
+        ).apply { setLineSpacing(0f, 1.3f) }
+        root.addView(sub, root.paramsMatch(topDp = 8))
+
+        statusBadge = tv("예약 실행 켜짐", 13f, R.color.gold, true, Gravity.CENTER).apply {
+            setBackgroundResource(R.drawable.bg_pill)
+            setPadding(dp(16), dp(6), dp(16), dp(6))
+        }
+        root.addView(statusBadge, root.paramsWrap(topDp = 12, gravity = Gravity.CENTER_HORIZONTAL))
+
+        val testButton = btn("종 울리기 (테스트)", 20f, R.drawable.bg_button_primary, R.color.gold_ink, 64)
+        testButton.setOnClickListener { startTestRing() }
+        root.addView(testButton, root.paramsMatch(topDp = 16, heightPx = dp(64)))
+
+        // ---- 배경음악 선택 ----
+        val bgmCard = card()
+        root.addView(bgmCard, root.paramsMatch(topDp = 18))
+
+        val bgmHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        bgmHead.addView(
+            tv("배경음악 선택", 18f, R.color.cream, true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        bgmLabel = tv("성당 오르간", 14f, R.color.gold, true, Gravity.END)
+        bgmHead.addView(bgmLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        bgmCard.addView(bgmHead)
+
+        val bgmRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val options = listOf(
+            Prefs.BGM_ORGAN to "성당 오르간",
+            Prefs.BGM_GREGORIAN to "그레고리오 성가",
+            Prefs.BGM_VOICE to "목소리만"
+        )
+        for ((i, option) in options.withIndex()) {
+            val b = TextView(this).apply {
+                text = option.second
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextColor(getColorStateList(R.color.bgm_text))
+                setTypeface(Typeface.DEFAULT_BOLD)
+                gravity = Gravity.CENTER
+                setBackgroundResource(R.drawable.bg_bgm_selector)
+                isClickable = true
+                isFocusable = true
+                setPadding(dp(2), dp(4), dp(2), dp(4))
+                setOnClickListener {
+                    Prefs.setBgm(this@MainActivity, option.first)
+                    refreshBgmUi()
+                }
+            }
+            val lp = LinearLayout.LayoutParams(0, dp(56), 1f)
+            lp.setMargins(dp(4), dp(10), dp(4), 0)
+            bgmRow.addView(b, lp)
+            bgmButtons[option.first] = b
+        }
+        bgmCard.addView(bgmRow)
+
+        // ---- 매일 예약 실행 · 시간 조정 ----
+        val schedCard = card()
+        root.addView(schedCard, root.paramsMatch(topDp = 14))
+
+        val schedHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        schedHead.addView(
+            tv("매일 예약 실행 · 시간 조정", 18f, R.color.cream, true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        masterButton = btn("예약 실행 중단", 14f, R.drawable.bg_button_ghost, R.color.cream, 48)
+        masterButton.setOnClickListener {
+            Prefs.setScheduleEnabled(this, !Prefs.isScheduleEnabled(this))
+            AlarmScheduler.scheduleAll(this)
+            refreshAll()
+            Toast.makeText(
+                this,
+                if (Prefs.isScheduleEnabled(this)) "예약 실행을 다시 켰습니다." else "예약 실행을 중단했습니다.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        val masterLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48))
+        masterLp.leftMargin = dp(6)
+        schedHead.addView(masterButton, masterLp)
+        schedCard.addView(schedHead)
+
+        for (i in 0 until 3) {
+            val slot = i + 1
+            val slotCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.bg_slot)
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+            }
+            schedCard.addView(slotCard, root.paramsMatch(topDp = 10))
+
+            val topRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val name = tv(Prefs.slotLabel(slot), 16f, R.color.cream_muted, true)
+            topRow.addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+            val toggle = TextView(this).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTypeface(Typeface.DEFAULT_BOLD)
+                gravity = Gravity.CENTER
+                isClickable = true
+                isFocusable = true
+                minWidth = dp(78)
+                setPadding(dp(12), 0, dp(12), 0)
+                setOnClickListener {
+                    Prefs.setSlotEnabled(this@MainActivity, slot, !Prefs.isSlotEnabled(this@MainActivity, slot))
+                    AlarmScheduler.scheduleAll(this@MainActivity)
+                    refreshAll()
+                }
+            }
+            topRow.addView(toggle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)))
+            slotCard.addView(topRow)
+
+            val timeView = tv("06:00", 34f, R.color.gold, true).apply {
+                isClickable = true
+                isFocusable = true
+                setPadding(0, dp(2), 0, 0)
+                setOnClickListener { openTimePicker(slot) }
+            }
+            slotCard.addView(timeView, root.paramsMatch())
+
+            val hint = tv("눌러서 시각 변경", 12f, R.color.cream_muted)
+            slotCard.addView(hint, root.paramsMatch(bottomDp = 4))
+
+            slotCards[i] = slotCard
+            slotTimeViews[i] = timeView
+            slotToggleViews[i] = toggle
+        }
+
+        nextText = tv("다음 예약: 계산 중…", 15f, R.color.gold, true, Gravity.CENTER)
+        schedCard.addView(nextText, root.paramsMatch(topDp = 12))
+
+        val note = tv(
+            "정해진 시각이 되면 종소리가 계속 반복해서 울립니다.\n" +
+                "‘종소리 끄기 · 기도 시작’을 누르면 종소리가 바로 멈추고 선택한 배경음악으로 삼종기도가 낭송됩니다.\n" +
+                "‘종소리만 끄기’는 종만 멈추고, ‘실행 멈추기’는 모든 소리와 실행을 멈춥니다.",
+            13f,
+            R.color.cream_muted
+        ).apply {
+            setLineSpacing(0f, 1.35f)
+            setBackgroundResource(R.drawable.bg_button_ghost)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        schedCard.addView(note, root.paramsMatch(topDp = 12))
+
+        // ---- 권한 · 백그라운드 설정 ----
+        val permCard = card()
+        root.addView(permCard, root.paramsMatch(topDp = 14))
+        permCard.addView(tv("권한 · 백그라운드 설정", 18f, R.color.cream, true))
+
+        btnNotif = btn("알림 허용", 15f, R.drawable.bg_button_secondary, R.color.gold, 52)
+        btnNotif.setOnClickListener { requestNotificationPermission() }
+        permCard.addView(btnNotif, root.paramsMatch(topDp = 10, heightPx = dp(52)))
+
+        btnExact = btn("정확한 알람 허용", 15f, R.drawable.bg_button_secondary, R.color.gold, 52)
+        btnExact.setOnClickListener { openExactAlarmSettings() }
+        permCard.addView(btnExact, root.paramsMatch(topDp = 8, heightPx = dp(52)))
+
+        btnBattery = btn("배터리 최적화 제외", 15f, R.drawable.bg_button_secondary, R.color.gold, 52)
+        btnBattery.setOnClickListener { openBatterySettings() }
+        permCard.addView(btnBattery, root.paramsMatch(topDp = 8, heightPx = dp(52)))
+
+        val permHint = tv(
+            "기기가 잠겨 있거나 화면이 꺼져 있어도 정확한 시각에 종이 울리도록,\n위 세 가지를 모두 허용해 주세요.",
+            12f,
+            R.color.cream_muted
+        ).apply { setLineSpacing(0f, 1.3f) }
+        permCard.addView(permHint, root.paramsMatch(topDp = 10))
+
+        // ---- 삼종기도 기도문 ----
+        val prayerCard = card()
+        root.addView(prayerCard, root.paramsMatch(topDp = 14))
+        prayerCard.addView(tv("삼종기도 기도문", 18f, R.color.cream, true))
+        val pNote = tv(
+            "부활 시기(주님 부활 대축일 ~ 성령 강림 대축일)에는 부활 삼종기도를 바칩니다.",
+            12f,
+            R.color.cream_muted
+        )
+        prayerCard.addView(pNote, root.paramsMatch(topDp = 4, bottomDp = 12))
+
+        val prayerContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        prayerCard.addView(prayerContainer)
+        renderPrayer(this, prayerContainer, 16f)
+
+        val src = tv(Prayer.SOURCE, 11f, R.color.cream_muted, false, Gravity.CENTER)
+        prayerCard.addView(src, root.paramsMatch(topDp = 4))
+    }
+
+    // ---- 동작 ---------------------------------------------------------------
+    private fun startTestRing() {
+        AlarmService.startRing(this, 0, "테스트")
+        startActivity(
+            Intent(this, AlarmActivity::class.java)
+                .putExtra(AlarmService.EXTRA_LABEL, "테스트")
+        )
+    }
+
+    private fun openTimePicker(slot: Int) {
+        TimePickerDialog(
+            this,
+            { _, hour, minute ->
+                Prefs.setSlotTime(this, slot, hour, minute)
+                AlarmScheduler.scheduleAll(this)
+                refreshAll()
+            },
+            Prefs.hour(this, slot),
+            Prefs.minute(this, slot),
+            true
+        ).show()
+    }
+
+    private fun ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFICATION)
+        }
+    }
+
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFICATION)
+        } else {
+            Toast.makeText(this, "알림이 이미 허용되어 있습니다.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openExactAlarmSettings() {
+        val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
+            Toast.makeText(this, "정확한 알람이 이미 허용되어 있습니다.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        } catch (e: Exception) {
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun openBatterySettings() {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (pm.isIgnoringBatteryOptimizations(packageName)) {
+            Toast.makeText(this, "이미 배터리 최적화에서 제외되어 있습니다.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        } catch (e: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    // ---- 화면 갱신 -----------------------------------------------------------
+    private fun refreshAll() {
+        clockText.text = clockFormat.format(Date())
+        refreshBgmUi()
+        refreshScheduleUi()
+        refreshPermissionUi()
+        refreshNextText()
+    }
+
+    private fun refreshBgmUi() {
+        val current = Prefs.bgm(this)
+        for ((key, b) in bgmButtons) b.isSelected = key == current
+        bgmLabel.text = Prefs.bgmLabel(current)
+    }
+
+    private fun refreshScheduleUi() {
+        val master = Prefs.isScheduleEnabled(this)
+        if (master) {
+            statusBadge.text = "예약 실행 켜짐"
+            statusBadge.setBackgroundResource(R.drawable.bg_pill)
+            statusBadge.setTextColor(getColor(R.color.gold))
+            masterButton.text = "예약 실행 중단"
+            masterButton.setBackgroundResource(R.drawable.bg_button_ghost)
+            masterButton.setTextColor(getColor(R.color.cream))
+        } else {
+            statusBadge.text = "예약 실행 중단됨"
+            statusBadge.setBackgroundResource(R.drawable.bg_pill_off)
+            statusBadge.setTextColor(getColor(R.color.cream_muted))
+            masterButton.text = "다시 켜기"
+            masterButton.setBackgroundResource(R.drawable.bg_button_primary)
+            masterButton.setTextColor(getColor(R.color.gold_ink))
+        }
+
+        for (i in 0 until 3) {
+            val slot = i + 1
+            val enabled = Prefs.isSlotEnabled(this, slot)
+            val active = enabled && master
+
+            slotTimeViews[i]?.text = Prefs.formatTime(Prefs.hour(this, slot), Prefs.minute(this, slot))
+            slotTimeViews[i]?.setTextColor(getColor(if (active) R.color.gold else R.color.cream_muted))
+
+            val toggle = slotToggleViews[i]
+            toggle?.text = if (enabled) "켜짐" else "꺼짐"
+            toggle?.setBackgroundResource(if (enabled) R.drawable.bg_toggle_on else R.drawable.bg_toggle_off)
+            toggle?.setTextColor(getColor(if (enabled) R.color.gold else R.color.cream_muted))
+
+            slotCards[i]?.alpha = if (active) 1f else 0.55f
+        }
+    }
+
+    private fun refreshNextText() {
+        val next = AlarmScheduler.nextAlarm(this)
+        if (next == null) {
+            nextText.text = "다음 예약: 없음"
+            return
+        }
+        val cal = Calendar.getInstance().apply { timeInMillis = next.first }
+        val now = Calendar.getInstance()
+        val dayLabel = when {
+            cal.get(Calendar.YEAR) == now.get(Calendar.YEAR) &&
+                cal.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR) -> "오늘"
+            cal.get(Calendar.YEAR) == now.get(Calendar.YEAR) &&
+                cal.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR) + 1 -> "내일"
+            else -> "${cal.get(Calendar.MONTH) + 1}월 ${cal.get(Calendar.DAY_OF_MONTH)}일"
+        }
+        nextText.text = "다음 예약: $dayLabel ${Prefs.slotShortLabel(next.second)} " +
+            Prefs.formatTime(cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
+    }
+
+    private fun refreshPermissionUi() {
+        val notifGranted = Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        stylePerm(btnNotif, if (notifGranted) "알림 허용됨 ✓" else "알림 허용 (필수)", notifGranted)
+
+        val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val exactGranted = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
+        stylePerm(
+            btnExact,
+            if (exactGranted) "정확한 알람 허용됨 ✓" else "정확한 알람 · 리마인더 허용 (필수)",
+            exactGranted
+        )
+
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val batteryIgnored = pm.isIgnoringBatteryOptimizations(packageName)
+        stylePerm(
+            btnBattery,
+            if (batteryIgnored) "배터리 최적화 제외됨 ✓" else "배터리 최적화 제외 (권장)",
+            batteryIgnored
+        )
+    }
+
+    private fun stylePerm(b: TextView, text: String, ok: Boolean) {
+        b.text = text
+        if (ok) {
+            b.setBackgroundResource(R.drawable.bg_toggle_on)
+            b.setTextColor(getColor(R.color.ok_text))
+        } else {
+            b.setBackgroundResource(R.drawable.bg_button_secondary)
+            b.setTextColor(getColor(R.color.gold))
+        }
+    }
+}

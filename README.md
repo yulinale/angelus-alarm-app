@@ -1,0 +1,48 @@
+# 삼종기도 (angelus-alarm-app)
+
+조요셉님을 위한 안드로이드 삼종기도 알람 앱입니다. 패키지명 `com.joseph.angelus`, `minSdk 26`, `targetSdk 34`, Kotlin.
+
+## 기능
+
+- **정확한 백그라운드 알람**: `AlarmManager.setAlarmClock()` 사용. 화면이 꺼져 있거나 앱이 종료되어 있어도 정확한 시각에 울리며, `RECEIVE_BOOT_COMPLETED` 리시버로 재부팅 후에도 자동 재등록합니다.
+- **알람 시각 직접 조정**: 기본 아침 `06:00` · 낮 `12:00` · 저녁 `18:00`. 각 슬롯의 시각을 눌러 `TimePickerDialog`로 자유롭게 변경, 슬롯별 켜짐/꺼짐, 전체 **예약 실행 중단 / 다시 켜기** 버튼 제공.
+- **종소리 → 기도 자동 전환**:
+  - 정해진 시각(또는 `종 울리기 (테스트)` 버튼)이 되면 종소리(`bell_loop.mp3`)가 **무한 반복**으로 울립니다.
+  - **종소리 끄기 · 기도 시작**: 종소리가 즉시 멈추고 선택한 배경음악의 삼종기도 음성이 바로 재생됩니다.
+  - **종소리만 끄기**: 기도를 시작하지 않고 종소리만 멈춥니다.
+  - **실행 멈추기**: 종소리·기도 음성·서비스 전체를 즉시 멈추고 대기 상태로 돌아갑니다.
+- **배경음악 3종 택1** (`SharedPreferences` 저장): 성당 오르간(`prayer_organ.mp3`), 그레고리오 성가(`prayer_gregorian.mp3`), 목소리만(`prayer_voice.mp3`).
+- **잠금화면/전체화면 알람 UI**: `AlarmActivity`에 `setShowWhenLocked` + `setTurnScreenOn` + `FLAG_KEEP_SCREEN_ON`, 알림의 Full-Screen Intent 사용. 큰 버튼 3개와 삼종기도 기도문(한국천주교주교회의 『가톨릭 기도서』 개정판) 표시.
+- **포그라운드 서비스**: `AlarmService` — `MediaPlayer`(종소리 `USAGE_ALARM`, 기도 `USAGE_MEDIA`), WakeLock(15분 타임아웃), 알림 액션 버튼, Android 13+ `POST_NOTIFICATIONS`·`SCHEDULE_EXACT_ALARM` 안내/요청.
+- **디자인**: 성당 네이비 `#171C2B` + 촛불 골드 `#E4BE6E` + 크림 텍스트 `#F7F1E3`, 큰 글씨와 48dp 이상 버튼.
+
+## 빌드 (GitHub Actions)
+
+`.github/workflows/android-build.yml`이 push 시마다 Java 17 + Gradle 8.9로 `gradle assembleDebug`를 실행하고 `app/build/outputs/apk/debug/app-debug.apk`를 아티팩트 `angelus-alarm-debug-apk`로 업로드합니다. debug APK는 자동 서명되어 기기에 바로 설치할 수 있습니다.
+
+## 기기에 설치한 뒤 할 일
+
+1. 앱을 열면 **알림 허용**을 묻습니다 → 허용.
+2. 메인 화면의 **권한 · 백그라운드 설정**에서 세 항목을 모두 초록색(✓)으로 만들어 주세요.
+   - 알림 허용
+   - 정확한 알람 · 리마인더 허용
+   - 배터리 최적화 제외
+3. 종소리·기도 소리가 나도록 미디어 음량(또는 알람 음량)을 올려 두세요.
+4. `종 울리기 (테스트)` 버튼으로 종소리 → `종소리 끄기 · 기도 시작` → 기도 낭송 → `실행 멈추기`를 한 번 확인해 보세요.
+
+## 구조
+
+```
+app/src/main/java/com/joseph/angelus/
+  MainActivity.kt      메인 화면 (시각 설정, 배경음악, 예약 ON/OFF, 권한 안내, 기도문)
+  AlarmActivity.kt     잠금화면 위 알람 화면 (큰 버튼 3개 + 기도문)
+  AlarmService.kt      포그라운드 서비스 (종소리 루프 → 기도 재생)
+  AlarmScheduler.kt    AlarmManager.setAlarmClock 예약
+  AlarmReceiver.kt     알람 시각 수신 → 서비스 시작 + 다음 날 재예약
+  BootReceiver.kt      재부팅/시간 변경 후 재등록
+  Prefs.kt             SharedPreferences 저장소
+  Prayer.kt            삼종기도 기도문
+  Ui.kt                공용 UI 도우미
+app/src/main/res/raw/
+  bell_loop.mp3, prayer_organ.mp3, prayer_gregorian.mp3, prayer_voice.mp3
+```
