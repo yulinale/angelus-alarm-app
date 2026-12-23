@@ -31,6 +31,15 @@ class AlarmActivity : Activity() {
     companion object {
         /** 현재 구절을 화면 맨 위에서 살짝 띄우는 여백 (카드 테두리가 잘리지 않을 정도). */
         private const val SCROLL_TOP_GAP_DP = 4
+
+        /**
+         * 알람 화면이 지금 사용자 앞에 떠 있는지. (v1.8.0)
+         * AlarmService가 handleRing() 400ms 뒤 자동 실행을 한 번 더 시도할지 판단할 때 읽는다.
+         * onResume()에서 true, onPause()·onDestroy()에서 false로 갱신된다.
+         */
+        @Volatile
+        var isVisible: Boolean = false
+            private set
     }
 
     private lateinit var bgImage: ImageView
@@ -93,17 +102,20 @@ class AlarmActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        isVisible = true
         showOverLockScreen()
         AlarmService.addListener(stateListener)
     }
 
     override fun onPause() {
         super.onPause()
+        isVisible = false
         AlarmService.removeListener(stateListener)
         progressHandler.removeCallbacks(progressPoller)
     }
 
     override fun onDestroy() {
+        isVisible = false
         stopPulse()
         progressHandler.removeCallbacks(progressPoller)
         super.onDestroy()

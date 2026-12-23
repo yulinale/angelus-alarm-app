@@ -1,6 +1,6 @@
 package com.joseph.angelus
 
-import android.app.ActivityManager
+import android.app.ActivityOptions
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -20,7 +20,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
-import android.provider.Settings
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.math.cos
 
@@ -66,6 +65,9 @@ class AlarmService : Service() {
 
         /** 종소리 페이드아웃 볼륨을 갱신하는 간격(ms). */
         private const val BELL_FADE_STEP_MS = 20L
+
+        /** v1.8.0: 알람 화면(AlarmActivity)이 아직 앞에 올라오지 않았을 때 한 번 더 실행을 시도하는 지연(ms). */
+        private const val LAUNCH_RETRY_DELAY_MS = 400L
 
         @Volatile
         var state: State = State.IDLE
@@ -141,6 +143,12 @@ class AlarmService : Service() {
     /** 진행 중인 종소리 페이드아웃 Runnable. STOP_ALL·BELL_OFF·재진입이 오면 즉시 취소한다. */
     private var bellFadeRunnable: Runnable? = null
 
+    /** v1.8.0: 알람 화면(AlarmActivity) 자동 실행 재시도를 예약하는 메인 스레드 핸들러. */
+    private val launchHandler = Handler(Looper.getMainLooper())
+
+    /** v1.8.0: 400ms 뒤 화면 자동 실행 1회 재시도 Runnable. STOP/PRAYING 전환·재진입 시 취소한다. */
+    private var launchRetryRunnable: Runnable? = null
+
     /** v1.7.0: 종소리·기도 모두 같은 AudioAttributes(USAGE_ALARM + CONTENT_TYPE_MUSIC)로 재생한다.
      *  예전에는 종소리 CONTENT_TYPE_SONIFICATION / 기도 CONTENT_TYPE_SPEECH 로 서로 달라
      *  Android AudioFlinger·삼성 Audio HAL이 출력 경로를 닫았다가 다시 열며 첫 1~1.5초를
@@ -192,6 +200,7 @@ class AlarmService : Service() {
 
     // ---- 종소리 -------------------------------------------------------------
     private fun handleRing(slot: Int, label: String) {
+        cancelLaunchRetry()
         releasePlayers()
         currentSlot = slot
         currentText = label
@@ -206,8 +215,10 @@ class AlarmService : Service() {
         ensureChannel()
         goForeground(buildNotification(State.RINGING))
         // Android 10+에서는 알림의 Full-Screen Intent가 자동 실행되지 않는 경우가 많아
-        // 서비스에서 직접 알람 화면을 띄워 본다. (앱이 앞에 떠 있거나 SYSTEM_ALERT_WINDOW가 허용되면 바로 열린다. 막히면 조용히 넘어간다.)
+        // 서비스에서 직접 알람 화면을 띄워 본다. (v1.8.0: 4중 강화 — 아래 launchAlarmActivity 참고)
         launchAlarmActivity()
+        // v1.8.0 4단계: 400ms 뒤에도 종소리 중이고 화면이 아직 안 보이면 한 번 더 시도한다.
+        scheduleLaunchRetry()
 
         bellPlayer = playRaw(
             resId = R.raw.bell_loop,
@@ -216,38 +227,76 @@ class AlarmService : Service() {
         )
     }
 
-    // ---- 알람 화면 바로 띄우기 -------------------------------------------------
+    // ---- 알람 화면 바로 띄우기 (v1.8.0 4중 강화) -------------------------------
+    private fun alarmActivityIntent(): Intent =
+        Intent(this, AlarmActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    Intent.FLAG_ACTIVITY_NO_USER_ACTION
+            )
+            putExtra(EXTRA_LABEL, currentText)
+        }
+
+    /**
+     * 알람 화면을 띄우기 위해 쓸 수 있는 경로를 차례로 모두 시도한다. (v1.8.0)
+     *  1단계: 직접 startActivity() — 앱이 앞에 있거나 SYSTEM_ALERT_WINDOW가 허용돼 있으면 바로 열린다.
+     *         v1.8.0부터는 canDrawOverlays()가 false여도 포기하지 않고 시도한다.
+     *         AlarmManager.setAlarmClock() 브로드캐스트 직후에는 백그라운드 Activity 시작(BAL) 허용 창이
+     *         열려 있어 이 직접 호출이 통할 수 있다.
+     *  2단계: 전체 화면 알림 PendingIntent.send() — Android 14(API 34)+에서는
+     *         MODE_BACKGROUND_ACTIVITY_START_ALLOWED 옵션을 붙여 백그라운드 시작 허용을 명시한다.
+     *         (API < 34는 기본 send()만 시도.)
+     *  두 경로 모두 막혀도 예외를 삼키고, 알림의 setFullScreenIntent(full, true)가 마지막으로 담당한다.
+     *  AlarmActivity는 singleTop + REORDER_TO_FRONT라 연달아 호출돼도 한 인스턴스로 깜박임 없이 유지된다.
+     */
     private fun launchAlarmActivity() {
-        // Android 10+ 백그라운드 Activity 시작 제한: '다른 앱 위에 표시(SYSTEM_ALERT_WINDOW)' 권한이 있거나
-        // 앱이 이미 화면 앞에 있을 때만 직접 startActivity가 허용된다. 그 밖에는 알림의 Full-Screen Intent가 담당한다.
-        if (!Settings.canDrawOverlays(this) && !isAppInForeground()) return
         try {
-            val i = Intent(this, AlarmActivity::class.java).apply {
-                addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
-                        Intent.FLAG_ACTIVITY_NO_USER_ACTION
-                )
-                putExtra(EXTRA_LABEL, currentText)
+            startActivity(alarmActivityIntent())
+        } catch (_: Exception) {
+        }
+        try {
+            val full = fullScreenIntent()
+            if (Build.VERSION.SDK_INT >= 34) {
+                val opts = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                    .toBundle()
+                full.send(this, 0, null, null, null, null, opts)
+            } else {
+                full.send()
             }
-            startActivity(i)
         } catch (_: Exception) {
         }
     }
 
-    private fun isAppInForeground(): Boolean {
-        return try {
-            val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-            val info = am.runningAppProcesses?.firstOrNull { it.pid == android.os.Process.myPid() }
-            info?.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
-        } catch (_: Exception) {
-            false
+    /**
+     * v1.8.0 4단계: handleRing() 후 400ms가 지났는데도 아직 종소리 중이고
+     * AlarmActivity가 앞에 보이지 않으면(=isVisible == false) launchAlarmActivity()를 한 번 더 시도한다.
+     * 기도 시작(PRAYING)·전체 정지(STOP)·서비스 종료 시 cancelLaunchRetry()로 취소된다.
+     */
+    private fun scheduleLaunchRetry() {
+        cancelLaunchRetry()
+        val runnable = Runnable {
+            launchRetryRunnable = null
+            if (state == State.RINGING && !AlarmActivity.isVisible) {
+                launchAlarmActivity()
+            }
         }
+        launchRetryRunnable = runnable
+        launchHandler.postDelayed(runnable, LAUNCH_RETRY_DELAY_MS)
+    }
+
+    private fun cancelLaunchRetry() {
+        launchRetryRunnable?.let { launchHandler.removeCallbacks(it) }
+        launchRetryRunnable = null
     }
 
     // ---- 종소리 끄기 · 기도 시작 ---------------------------------------------
     private fun handleStartPrayer() {
+        cancelLaunchRetry()
         val bgm = Prefs.bgm(this)
         // 부활 시기(주님 부활 대축일 ~ 성령 강림 대축일)에는 부활 삼종기도 음성을 자동 선택
         val easter = LiturgicalSeason.isEasterSeason()
@@ -363,6 +412,7 @@ class AlarmService : Service() {
 
     // ---- 전체 정지 -----------------------------------------------------------
     private fun finishAll() {
+        cancelLaunchRetry()
         stopProgressTicker()
         releasePlayers()
         prayerPositionMs = 0L
@@ -377,6 +427,7 @@ class AlarmService : Service() {
     }
 
     override fun onDestroy() {
+        cancelLaunchRetry()
         stopProgressTicker()
         releasePlayers()
         prayerPositionMs = 0L
@@ -565,15 +616,7 @@ class AlarmService : Service() {
     }
 
     private fun fullScreenIntent(): PendingIntent {
-        val i = Intent(this, AlarmActivity::class.java).apply {
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
-                    Intent.FLAG_ACTIVITY_NO_USER_ACTION
-            )
-            putExtra(EXTRA_LABEL, currentText)
-        }
+        val i = alarmActivityIntent()
         return PendingIntent.getActivity(
             this,
             21,
@@ -597,6 +640,7 @@ class AlarmService : Service() {
             actionIntent(action)
         ).build()
 
+    @Suppress("DEPRECATION")
     private fun buildNotification(st: State): Notification {
         val full = fullScreenIntent()
         val builder = Notification.Builder(this, CHANNEL_ID)
@@ -614,6 +658,8 @@ class AlarmService : Service() {
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
+            // API 26+에서는 채널 importance(IMPORTANCE_HIGH)가 우선이고, 이 값은 보조 설정이다.
+            .setPriority(Notification.PRIORITY_MAX)
             .setContentIntent(full)
 
         if (Build.VERSION.SDK_INT >= 31) {
