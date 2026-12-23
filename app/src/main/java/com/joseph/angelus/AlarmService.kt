@@ -11,14 +11,18 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import java.util.concurrent.CopyOnWriteArraySet
+import kotlin.math.cos
 
 /**
  * 종소리 무한 반복 → (종소리 끄기 · 기도 시작) → 선택한 배경음악 낭송 재생.
@@ -51,10 +55,17 @@ class AlarmService : Service() {
         /** 기도 낭송 재생 위치를 갱신하는 간격(250ms). AlarmActivity의 현재 구절 강조·자동 스크롤에 쓴다. */
         const val PRAYER_PROGRESS_INTERVAL_MS = 250L
 
-        /** 종소리를 멈춘 뒤 기도 낭송을 실제로 시작하기까지의 숨고르기(400ms).
-         *  종소리 정지 직후 0ms 만에 start()하면 스피커/오디오 HAL 전환 과정에서
-         *  첫 음절이 먹힐 수 있어 짧게 기다렸다가 시작한다. */
-        const val START_PRAYER_DELAY_MS = 400L
+        /** 종소리 → 기도 교차 페이드 시간(ms).
+         *  v1.7.0: 종소리를 먼저 끊지 않고 기도 낭송을 먼저 시작한 뒤 종소리를 이 시간 동안 1.0 → 0.0으로 줄인다.
+         *  (같은 AudioAttributes·같은 출력 경로를 계속 쓰므로 무음 공백 없이 스피커 앰프가 깨어 있다.)
+         *  - prayer_organ / prayer_gregorian: 0.000초부터 배경음악이 흘러나오므로 짧게 200ms.
+         *  - prayer_voice: 0.805초 앞 무음 동안 종소리 여운이 자연스럽게 이어지도록 800ms.
+         *  - 부활 시기(regina_*) 트랙은 아직 앞쪽 무음이 남아 있어 모두 800ms로 덮는다. */
+        const val BELL_FADE_VOICE_MS = 800L
+        const val BELL_FADE_BGM_MS = 200L
+
+        /** 종소리 페이드아웃 볼륨을 갱신하는 간격(ms). */
+        private const val BELL_FADE_STEP_MS = 20L
 
         @Volatile
         var state: State = State.IDLE
@@ -124,27 +135,26 @@ class AlarmService : Service() {
 
     private val progressHandler = Handler(Looper.getMainLooper())
 
-    /** 종소리 정지 → 기도 시작 400ms 숨고르기 예약을 다루는 메인 스레드 핸들러. */
-    private val prayerStartHandler = Handler(Looper.getMainLooper())
+    /** 종소리 페이드아웃(1.0 → 0.0)을 진행하는 메인 스레드 핸들러. */
+    private val bellFadeHandler = Handler(Looper.getMainLooper())
 
-    /** prepare()만 끝마치고 400ms 뒤 start()를 기다리는 기도 플레이어. */
-    private var pendingStartPlayer: MediaPlayer? = null
+    /** 진행 중인 종소리 페이드아웃 Runnable. STOP_ALL·BELL_OFF·재진입이 오면 즉시 취소한다. */
+    private var bellFadeRunnable: Runnable? = null
 
-    /** 400ms 숨고르기 뒤 기도 낭송을 실제로 시작한다. 도중에 STOP_ALL이 오면 finishAll()이 예약을 취소한다. */
-    private val startPrayerRunnable = Runnable {
-        val mp = pendingStartPlayer
-        pendingStartPlayer = null
-        if (mp == null || mp !== prayerPlayer || state != State.PRAYING) return@Runnable
-        try {
-            mp.setVolume(1f, 1f)
-            mp.start()
-            prayerPositionMs = 0L
-            progressHandler.removeCallbacks(progressTicker)
-            progressHandler.post(progressTicker)
-        } catch (_: Exception) {
-            finishAll()
-        }
-    }
+    /** v1.7.0: 종소리·기도 모두 같은 AudioAttributes(USAGE_ALARM + CONTENT_TYPE_MUSIC)로 재생한다.
+     *  예전에는 종소리 CONTENT_TYPE_SONIFICATION / 기도 CONTENT_TYPE_SPEECH 로 서로 달라
+     *  Android AudioFlinger·삼성 Audio HAL이 출력 경로를 닫았다가 다시 열며 첫 1~1.5초를
+     *  스피커 앰프 보호 페이드인(소프트 램핑)으로 작게 재생했다. 두 플레이어가 완전히
+     *  같은 경로를 쓰면 같은 출력 스트림·앰프 상태를 그대로 이어 간다. */
+    private fun alarmAudioAttributes(): AudioAttributes =
+        AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+
+    /** 알람 오디오 포커스(USAGE_ALARM) — 다른 앱의 소리·덕킹 간섭으로 전환부가 끊기지 않게 잡아 둔다. */
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { _ -> }
+    private var audioFocusRequest: AudioFocusRequest? = null
 
     /** 기도 낭송 중 250ms마다 재생 위치를 갱신해 화면(AlarmActivity)이 현재 구절을 따라가게 한다. */
     private val progressTicker = object : Runnable {
@@ -191,6 +201,7 @@ class AlarmService : Service() {
         // CPU를 깨워 두고(PARTIAL), 꺼진 액정 자체도 강제로 켠다(SCREEN_BRIGHT + ACQUIRE_CAUSES_WAKEUP).
         acquireWakeLock(WAKE_TIMEOUT_MS)
         acquireScreenWakeLock()
+        requestAlarmAudioFocus()
 
         ensureChannel()
         goForeground(buildNotification(State.RINGING))
@@ -200,8 +211,6 @@ class AlarmService : Service() {
 
         bellPlayer = playRaw(
             resId = R.raw.bell_loop,
-            usage = AudioAttributes.USAGE_ALARM,
-            contentType = AudioAttributes.CONTENT_TYPE_SONIFICATION,
             looping = true,
             onDone = null
         )
@@ -244,8 +253,7 @@ class AlarmService : Service() {
         val easter = LiturgicalSeason.isEasterSeason()
         val resId = Prefs.prayerRawRes(bgm, easter)
 
-        // 이전에 예약된 기도 시작이 있으면 취소하고, 새 낭송 시작 — 재생 위치를 0으로 초기화한다.
-        cancelPendingPrayerStart()
+        // 새 낭송 시작 — 재생 위치를 0으로 초기화한다.
         releasePrayerPlayer()
         stopProgressTicker()
         prayerPositionMs = 0L
@@ -262,17 +270,17 @@ class AlarmService : Service() {
             notifyState(buildNotification(State.PRAYING))
         }
 
-        // 종소리를 즉시 멈추고 기도 낭송 플레이어를 prepare()만 해 둔다.
-        stopBellOnly()
-
         acquireWakeLock(WAKE_TIMEOUT_MS)
+        requestAlarmAudioFocus()
 
+        // v1.7.0 — 끊김 없는(Zero-Gap) 동일 경로 핸드오프.
+        // 종소리를 먼저 끊지 않는다! 기도 낭송을 같은 AudioAttributes(USAGE_ALARM + CONTENT_TYPE_MUSIC)로
+        // 바로 prepare() + start() 해 출력 스트림·스피커 앰프 상태를 그대로 이어 가고, 종소리는 그 위에서
+        // 1.0 → 0.0으로 부드럽게 페이드아웃한 뒤 정지/해제한다. (무음 공백 0ms, 400ms 숨고르기 제거.)
         // 종소리와 같은 알람 볼륨(USAGE_ALARM)으로 재생 — 폰이 진동·무음 모드이거나
         // 미디어 볼륨이 0이어도 기도 낭송이 알람 볼륨으로 들린다.
         val mp = prepareRaw(
             resId = resId,
-            usage = AudioAttributes.USAGE_ALARM,
-            contentType = AudioAttributes.CONTENT_TYPE_SPEECH,
             looping = false,
             onDone = { finishAll() }
         )
@@ -281,22 +289,72 @@ class AlarmService : Service() {
             return
         }
         prayerPlayer = mp
-        pendingStartPlayer = mp
         try {
+            mp.setVolume(1f, 1f)
+            mp.start()
             val d = mp.duration
             if (d > 0) prayerDurationMs = d.toLong()
         } catch (_: Exception) {
+            finishAll()
+            return
         }
+        prayerPositionMs = 0L
+        progressHandler.removeCallbacks(progressTicker)
+        progressHandler.post(progressTicker)
 
-        // 종소리 정지 직후 0ms 만에 start()하면 스피커/오디오 HAL 전환 과정에서 첫 음절이
-        // 먹힐 수 있어 400ms 숨고른 뒤에 시작한다. STOP_ALL·BELL_OFF가 오면 finishAll()이
-        // cancelPendingPrayerStart()로 이 예약을 취소하고 플레이어를 해제한다.
-        prayerStartHandler.postDelayed(startPrayerRunnable, START_PRAYER_DELAY_MS)
+        if (bellPlayer != null) {
+            crossfadeBellOut(bellFadeDurationMs(bgm, easter))
+        } else {
+            stopBellOnly()
+        }
     }
 
-    private fun cancelPendingPrayerStart() {
-        prayerStartHandler.removeCallbacks(startPrayerRunnable)
-        pendingStartPlayer = null
+    /**
+     * 기도 트랙 파일 앞쪽의 무음 길이에 맞춘 종소리 페이드아웃 시간(ms).
+     *  - prayer_organ / prayer_gregorian(v1.7.0): 0.000초부터 배경음악이 흘러나오므로 짧게 200ms.
+     *  - prayer_voice: 0.805초 앞 무음 동안 종소리 여운이 자연스럽게 이어지도록 800ms.
+     *  - 부활 시기(regina_*) 트랙은 아직 앞쪽 무음(약 0.8초)이 남아 있어 모두 800ms로 덮는다.
+     */
+    private fun bellFadeDurationMs(bgm: String, easter: Boolean): Long =
+        if (!easter && bgm != Prefs.BGM_VOICE) BELL_FADE_BGM_MS else BELL_FADE_VOICE_MS
+
+    /** 종소리를 durationMs 동안 1.0 → 0.0(등출력 cos 곡선)으로 줄인 뒤 정지/해제한다. 진행 중 STOP이 오면 즉시 취소된다. */
+    private fun crossfadeBellOut(durationMs: Long) {
+        cancelBellFade()
+        val mp = bellPlayer ?: return
+        if (durationMs <= 0L) {
+            stopBellOnly()
+            return
+        }
+        val startedAt = SystemClock.uptimeMillis()
+        val runnable = object : Runnable {
+            override fun run() {
+                if (bellPlayer !== mp || state != State.PRAYING) {
+                    bellFadeRunnable = null
+                    return
+                }
+                val p = ((SystemClock.uptimeMillis() - startedAt).toFloat() / durationMs.toFloat())
+                    .coerceIn(0f, 1f)
+                val vol = cos(p * (Math.PI / 2.0)).toFloat().coerceIn(0f, 1f)
+                try {
+                    mp.setVolume(vol, vol)
+                } catch (_: Exception) {
+                }
+                if (p >= 1f) {
+                    bellFadeRunnable = null
+                    stopBellOnly()
+                } else {
+                    bellFadeHandler.postDelayed(this, BELL_FADE_STEP_MS)
+                }
+            }
+        }
+        bellFadeRunnable = runnable
+        bellFadeHandler.postDelayed(runnable, BELL_FADE_STEP_MS)
+    }
+
+    private fun cancelBellFade() {
+        bellFadeRunnable?.let { bellFadeHandler.removeCallbacks(it) }
+        bellFadeRunnable = null
     }
 
     private fun stopProgressTicker() {
@@ -305,11 +363,11 @@ class AlarmService : Service() {
 
     // ---- 전체 정지 -----------------------------------------------------------
     private fun finishAll() {
-        // 예약된 기도 시작(startPrayerRunnable)이 남아 있으면 releasePlayers()가 취소한다.
         stopProgressTicker()
         releasePlayers()
         prayerPositionMs = 0L
         prayerDurationMs = 0L
+        abandonAlarmAudioFocus()
         releaseWakeLock()
         releaseScreenWakeLock()
         val label = currentText
@@ -323,6 +381,7 @@ class AlarmService : Service() {
         releasePlayers()
         prayerPositionMs = 0L
         prayerDurationMs = 0L
+        abandonAlarmAudioFocus()
         releaseWakeLock()
         releaseScreenWakeLock()
         if (state != State.IDLE) publish(State.IDLE, currentText)
@@ -332,12 +391,10 @@ class AlarmService : Service() {
     // ---- MediaPlayer --------------------------------------------------------
     private fun playRaw(
         resId: Int,
-        usage: Int,
-        contentType: Int,
         looping: Boolean,
         onDone: (() -> Unit)?
     ): MediaPlayer? {
-        val mp = prepareRaw(resId, usage, contentType, looping, onDone) ?: return null
+        val mp = prepareRaw(resId, looping, onDone) ?: return null
         return try {
             mp.start()
             mp
@@ -351,22 +408,16 @@ class AlarmService : Service() {
         }
     }
 
-    /** MediaPlayer를 prepare() 상태로만 만들어 돌려준다(아직 start()하지 않음). */
+    /** MediaPlayer를 prepare() 상태로만 만들어 돌려준다(아직 start()하지 않음).
+     *  종소리·기도 모두 alarmAudioAttributes()(USAGE_ALARM + CONTENT_TYPE_MUSIC)를 쓴다. */
     private fun prepareRaw(
         resId: Int,
-        usage: Int,
-        contentType: Int,
         looping: Boolean,
         onDone: (() -> Unit)?
     ): MediaPlayer? {
         return try {
             val mp = MediaPlayer()
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(usage)
-                    .setContentType(contentType)
-                    .build()
-            )
+            mp.setAudioAttributes(alarmAudioAttributes())
             resources.openRawResourceFd(resId).use { afd ->
                 mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
             }
@@ -386,18 +437,21 @@ class AlarmService : Service() {
     }
 
     private fun stopBellOnly() {
+        cancelBellFade()
         try {
             bellPlayer?.stop()
         } catch (_: Exception) {
         }
-        bellPlayer?.release()
+        try {
+            bellPlayer?.release()
+        } catch (_: Exception) {
+        }
         bellPlayer = null
     }
 
     private fun releasePrayerPlayer() {
         val mp = prayerPlayer
         prayerPlayer = null
-        if (pendingStartPlayer === mp) pendingStartPlayer = null
         try {
             mp?.stop()
         } catch (_: Exception) {
@@ -409,10 +463,35 @@ class AlarmService : Service() {
     }
 
     private fun releasePlayers() {
-        cancelPendingPrayerStart()
         stopProgressTicker()
         stopBellOnly()
         releasePrayerPlayer()
+    }
+
+    // ---- AudioFocus ---------------------------------------------------------
+    /** 알람 오디오 포커스(USAGE_ALARM)를 요청해 다른 앱 소리·덕킹 간섭을 막는다. */
+    private fun requestAlarmAudioFocus() {
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(alarmAudioAttributes())
+                .setAcceptsDelayedFocusGain(false)
+                .setWillPauseWhenDucked(false)
+                .setOnAudioFocusChangeListener(audioFocusListener)
+                .build()
+            audioFocusRequest = req
+            am.requestAudioFocus(req)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun abandonAlarmAudioFocus() {
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+        } catch (_: Exception) {
+        }
+        audioFocusRequest = null
     }
 
     // ---- WakeLock -----------------------------------------------------------
