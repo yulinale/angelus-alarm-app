@@ -18,10 +18,11 @@
 - **배경화면**: 종이 울리는 중에는 `bg_bell`(성당 종탑의 종), 기도 중·대기 화면에는 `bg_prayer`(촛불 밝힌 성당 내부) 배경화면 + 가독성용 어두운 그라데이션 스크림.
 - **잠금화면/전체화면 알람 UI**: `AlarmActivity`에 `setShowWhenLocked` + `setTurnScreenOn` + `FLAG_KEEP_SCREEN_ON`/`SHOW_WHEN_LOCKED`/`TURN_SCREEN_ON`/`DISMISS_KEYGUARD`, 알림의 Full-Screen Intent 사용. 종소리 중에는 큰 버튼 3개(`종소리 끄기 · 기도 시작` / `종소리만 끄기` / `실행 멈추기`), 기도 낭송 중에는 슬림한 `실행 멈추기` 버튼 하나와 삼종기도 기도문(한국천주교주교회의 『가톨릭 기도서』 개정판)을 표시합니다. 버튼은 고정 높이 대신 `minHeight` + `WRAP_CONTENT`라 큰 글씨 설정에서도 글자가 잘리지 않습니다(v1.2.0).
 - **잠금화면 즉시 실행 보강(v1.4.0)**: 갤럭시(Android 14+ One UI)에서 화면이 꺼진 잠금화면에 종소리 화면이 뜨지 않던 문제를 고치기 위해 ① `AlarmReceiver`가 10초 WakeLock으로 CPU를 보호, ② `AlarmService.handleRing()`이 `SCREEN_BRIGHT_WAKE_LOCK | ACQUIRE_CAUSES_WAKEUP | ON_AFTER_RELEASE` 15초 Screen WakeLock으로 꺼진 액정을 강제 점등, ③ 알림 `IMPORTANCE_HIGH` + `CATEGORY_ALARM` + `VISIBILITY_PUBLIC` + `setFullScreenIntent(full, true)` 유지, ④ `SYSTEM_ALERT_WINDOW` 선언 및 허용 시 `startActivity(AlarmActivity)` 직접 실행, ⑤ `AlarmActivity`가 `super.onCreate()` 전에 창 플래그 적용 · `onResume`/`onNewIntent`에서도 `setTurnScreenOn(true)` 재적용, ⑥ `AlarmScheduler.nextTriggerMillis()`가 알람 30초 전에 앱을 열면 그날 알람을 건너뛰던 버그 수정(이미 지난 경우에만 내일로 이동). 메인 화면 권한 카드에 **전체 화면 알림** · **다른 앱 위에 표시** 버튼과 5개 권한의 `✓ 허용됨` / `! 설정 필요` 상태 표시를 추가했습니다.
+- **음성·아이콘·플립 다듬기(v1.5.0)**: ① 기도 시작 직후 첫 구절 “주님의 천사가 마리아께 아뢰니…” 목소리가 작게 들리던 문제를 고쳐, 낭송 첫 6초를 **+4.0 dB**로 키우고 6→9초에 걸쳐 부드럽게 원래 음량으로 복귀시켰습니다(`prayer_voice`, `prayer_organ`, `prayer_gregorian`). ② 오르간·그레고리오 성가 배경음악은 시작 볼륨을 35%로 낮춘 뒤 3→9.5초에 걸쳐 서서히 올라오게(페이드인) 해서 첫 목소리를 묻지 않습니다. 앞 무음(0.805초)과 전체 길이(104.25초/108초)는 그대로라 `Prayer.ANGELUS_TIMELINE_MS`·`REGINA_TIMELINE_MS` 구절 강조 타이밍은 변하지 않습니다. ③ `ic_launcher.png` 5개 해상도를 **투명 배경 + 둥근 모서리(반지름 22%, 안티앨리어싱)**로 다시 만들었습니다(`ic_launcher_round.png`는 원형 유지). ④ 갤럭시 Z 플립 커버 화면(Flex Window) 보완: `AndroidManifest.xml`에 `android:resizeableActivity="true"`, `AlarmActivity`의 `configChanges`, `<meta-data android:name="android.allow_multiple_resumed_activities" android:value="true"/>`를 추가해 접고 펴는 전환에서도 알람 화면이 끊기지 않도록 했습니다(커버 화면 위 전체화면 실행은 삼성 OS 정책상 사용자 설정이 필요 — 아래 설치 안내 참고).
 - **정시 알람 시 화면 자동 전환(v1.3.0)**: Android 10+에서는 앱이 앞에 떠 있으면 Full-Screen Intent만으로 화면이 넘어가지 않으므로 3중으로 보완합니다 — ① `MainActivity`가 `onStart`/`onStop`에서 `AlarmService` 상태 리스너를 등록해 `RINGING`/`PRAYING`이 되면 즉시 `AlarmActivity`로 전환, ② `AlarmService.handleRing()`에서 알림 직후 `startActivity(AlarmActivity)` 직접 시도, ③ 알림 Full-Screen Intent 유지. `AlarmActivity`는 `launchMode="singleTop"` · `showWhenLocked="true"` · `turnScreenOn="true"`.
 - **알람 화면 상단 배지(v1.3.0)**: 기도 낭송 중(`PRAYING`)에는 상단 pill 배지를 숨겨 기도문 공간을 넓히고, `미리 듣기`(지금 바로 종 울려보기) 중에도 숨깁니다. 정시 알람 종소리 중에만 `아침 삼종` / `낮 삼종` / `저녁 삼종` 배지가 보입니다.
 - **포그라운드 서비스**: `AlarmService` — `MediaPlayer`(종소리·기도 모두 `USAGE_ALARM`), WakeLock(15분 타임아웃), 알림 액션 버튼, Android 13+ `POST_NOTIFICATIONS`·`SCHEDULE_EXACT_ALARM` 안내/요청.
-- **디자인**: 성당 네이비 `#171C2B` + 촛불 골드 `#E4BE6E` + 크림 텍스트 `#F7F1E3`, 큰 글씨와 48dp 이상 버튼. 앱 아이콘은 황금 종(`mipmap-*/ic_launcher.png`, `ic_launcher_round.png`).
+- **디자인**: 성당 네이비 `#171C2B` + 촛불 골드 `#E4BE6E` + 크림 텍스트 `#F7F1E3`, 큰 글씨와 48dp 이상 버튼. 앱 아이콘은 황금 종이며 `mipmap-*/ic_launcher.png`는 투명 배경의 둥근 모서리(반지름 22%), `ic_launcher_round.png`는 원형입니다.
 - **나눔**: 계정·개인정보 없이 오프라인 완전 독립 동작. APK 파일을 가족·교우분께 전달하면 누구나 같은 앱을 설치해 함께 기도할 수 있습니다.
 
 ## 빌드 (GitHub Actions)
@@ -40,6 +41,7 @@
 3. 삼성 갤럭시는 추가로 **설정 > 배터리 > 백그라운드 사용 제한 > ‘중지하지 않는 앱’**(또는 절전 제외 앱)에 `삼종기도`를 넣어 주세요. (기종·One UI 버전에 따라 메뉴 이름이 다를 수 있습니다.)
 4. 종소리·기도 소리가 나도록 **알람 음량**을 올려 두세요(종소리와 기도 낭송 모두 알람 볼륨으로 재생됩니다).
 5. `지금 바로 종 울려보기` 버튼으로 종소리 → `종소리 끄기 · 기도 시작` → 기도 낭송(기도문 자동 스크롤) → `실행 멈추기`를 한 번 확인해 보세요.
+6. **갤럭시 Z 플립을 접은(커버 화면) 상태에서 알람을 받으려면**: 삼성 OS 정책상 서드파티 앱은 커버 화면에 전체화면 창을 직접 띄울 수 없습니다. 접힌 상태에서는 알림으로 종소리를 알리고, 알림을 펼쳐 **`종소리 끄기 · 기도 시작`** 버튼을 누르면 기도가 시작됩니다. 커버 화면에서 앱 화면 자체를 띄우려면 `설정 > 유용한 기능 > 실험실 > 커버 화면에서 앱 사용`(삼성이 지원 목록에 넣은 앱만) 또는 **Good Lock 앱 → MultiStar → I ♡ Galaxy Foldable → 런처 위젯**에서 `삼종기도`를 추가해 주세요(정식 지원 기능이 아니어서 기기에 따라 동작이 다를 수 있음).
 
 ## 구조
 
