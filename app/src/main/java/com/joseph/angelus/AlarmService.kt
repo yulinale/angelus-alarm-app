@@ -51,6 +51,11 @@ class AlarmService : Service() {
         /** 기도 낭송 재생 위치를 갱신하는 간격(250ms). AlarmActivity의 현재 구절 강조·자동 스크롤에 쓴다. */
         const val PRAYER_PROGRESS_INTERVAL_MS = 250L
 
+        /** 종소리를 멈춘 뒤 기도 낭송을 실제로 시작하기까지의 숨고르기(400ms).
+         *  종소리 정지 직후 0ms 만에 start()하면 스피커/오디오 HAL 전환 과정에서
+         *  첫 음절이 먹힐 수 있어 짧게 기다렸다가 시작한다. */
+        const val START_PRAYER_DELAY_MS = 400L
+
         @Volatile
         var state: State = State.IDLE
             private set
@@ -118,6 +123,28 @@ class AlarmService : Service() {
     private var currentText: String = "삼종기도"
 
     private val progressHandler = Handler(Looper.getMainLooper())
+
+    /** 종소리 정지 → 기도 시작 400ms 숨고르기 예약을 다루는 메인 스레드 핸들러. */
+    private val prayerStartHandler = Handler(Looper.getMainLooper())
+
+    /** prepare()만 끝마치고 400ms 뒤 start()를 기다리는 기도 플레이어. */
+    private var pendingStartPlayer: MediaPlayer? = null
+
+    /** 400ms 숨고르기 뒤 기도 낭송을 실제로 시작한다. 도중에 STOP_ALL이 오면 finishAll()이 예약을 취소한다. */
+    private val startPrayerRunnable = Runnable {
+        val mp = pendingStartPlayer
+        pendingStartPlayer = null
+        if (mp == null || mp !== prayerPlayer || state != State.PRAYING) return@Runnable
+        try {
+            mp.setVolume(1f, 1f)
+            mp.start()
+            prayerPositionMs = 0L
+            progressHandler.removeCallbacks(progressTicker)
+            progressHandler.post(progressTicker)
+        } catch (_: Exception) {
+            finishAll()
+        }
+    }
 
     /** 기도 낭송 중 250ms마다 재생 위치를 갱신해 화면(AlarmActivity)이 현재 구절을 따라가게 한다. */
     private val progressTicker = object : Runnable {
@@ -217,7 +244,9 @@ class AlarmService : Service() {
         val easter = LiturgicalSeason.isEasterSeason()
         val resId = Prefs.prayerRawRes(bgm, easter)
 
-        // 새 낭송 시작 — 재생 위치를 0으로 초기화하고, 화면이 현재 구절을 바로 잡도록 시기를 먼저 알린다.
+        // 이전에 예약된 기도 시작이 있으면 취소하고, 새 낭송 시작 — 재생 위치를 0으로 초기화한다.
+        cancelPendingPrayerStart()
+        releasePrayerPlayer()
         stopProgressTicker()
         prayerPositionMs = 0L
         prayerDurationMs = 0L
@@ -233,29 +262,41 @@ class AlarmService : Service() {
             notifyState(buildNotification(State.PRAYING))
         }
 
-        // 종소리를 즉시 멈추고 기도 낭송을 바로 재생한다.
+        // 종소리를 즉시 멈추고 기도 낭송 플레이어를 prepare()만 해 둔다.
         stopBellOnly()
 
         acquireWakeLock(WAKE_TIMEOUT_MS)
 
         // 종소리와 같은 알람 볼륨(USAGE_ALARM)으로 재생 — 폰이 진동·무음 모드이거나
         // 미디어 볼륨이 0이어도 기도 낭송이 알람 볼륨으로 들린다.
-        prayerPlayer = playRaw(
+        val mp = prepareRaw(
             resId = resId,
             usage = AudioAttributes.USAGE_ALARM,
             contentType = AudioAttributes.CONTENT_TYPE_SPEECH,
             looping = false,
             onDone = { finishAll() }
         )
-        prayerPlayer?.let { mp ->
-            try {
-                val d = mp.duration
-                if (d > 0) prayerDurationMs = d.toLong()
-            } catch (_: Exception) {
-            }
+        if (mp == null) {
+            if (state != State.IDLE) finishAll()
+            return
         }
-        progressHandler.removeCallbacks(progressTicker)
-        progressHandler.post(progressTicker)
+        prayerPlayer = mp
+        pendingStartPlayer = mp
+        try {
+            val d = mp.duration
+            if (d > 0) prayerDurationMs = d.toLong()
+        } catch (_: Exception) {
+        }
+
+        // 종소리 정지 직후 0ms 만에 start()하면 스피커/오디오 HAL 전환 과정에서 첫 음절이
+        // 먹힐 수 있어 400ms 숨고른 뒤에 시작한다. STOP_ALL·BELL_OFF가 오면 finishAll()이
+        // cancelPendingPrayerStart()로 이 예약을 취소하고 플레이어를 해제한다.
+        prayerStartHandler.postDelayed(startPrayerRunnable, START_PRAYER_DELAY_MS)
+    }
+
+    private fun cancelPendingPrayerStart() {
+        prayerStartHandler.removeCallbacks(startPrayerRunnable)
+        pendingStartPlayer = null
     }
 
     private fun stopProgressTicker() {
@@ -264,6 +305,7 @@ class AlarmService : Service() {
 
     // ---- 전체 정지 -----------------------------------------------------------
     private fun finishAll() {
+        // 예약된 기도 시작(startPrayerRunnable)이 남아 있으면 releasePlayers()가 취소한다.
         stopProgressTicker()
         releasePlayers()
         prayerPositionMs = 0L
@@ -295,6 +337,28 @@ class AlarmService : Service() {
         looping: Boolean,
         onDone: (() -> Unit)?
     ): MediaPlayer? {
+        val mp = prepareRaw(resId, usage, contentType, looping, onDone) ?: return null
+        return try {
+            mp.start()
+            mp
+        } catch (e: Exception) {
+            try {
+                mp.release()
+            } catch (_: Exception) {
+            }
+            onDone?.invoke()
+            null
+        }
+    }
+
+    /** MediaPlayer를 prepare() 상태로만 만들어 돌려준다(아직 start()하지 않음). */
+    private fun prepareRaw(
+        resId: Int,
+        usage: Int,
+        contentType: Int,
+        looping: Boolean,
+        onDone: (() -> Unit)?
+    ): MediaPlayer? {
         return try {
             val mp = MediaPlayer()
             mp.setAudioAttributes(
@@ -314,7 +378,6 @@ class AlarmService : Service() {
                 true
             }
             mp.prepare()
-            mp.start()
             mp
         } catch (e: Exception) {
             onDone?.invoke()
@@ -331,15 +394,25 @@ class AlarmService : Service() {
         bellPlayer = null
     }
 
-    private fun releasePlayers() {
-        stopProgressTicker()
-        stopBellOnly()
+    private fun releasePrayerPlayer() {
+        val mp = prayerPlayer
+        prayerPlayer = null
+        if (pendingStartPlayer === mp) pendingStartPlayer = null
         try {
-            prayerPlayer?.stop()
+            mp?.stop()
         } catch (_: Exception) {
         }
-        prayerPlayer?.release()
-        prayerPlayer = null
+        try {
+            mp?.release()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releasePlayers() {
+        cancelPendingPrayerStart()
+        stopProgressTicker()
+        stopBellOnly()
+        releasePrayerPlayer()
     }
 
     // ---- WakeLock -----------------------------------------------------------
