@@ -52,4 +52,41 @@ object Prayer {
     )
 
     const val SOURCE = "기도문 출처: 한국천주교주교회의 『가톨릭 기도서』(개정판)"
+
+    /** 부활 삼종기도 (Regina Caeli) — 부활 시기용. */
+    val REGINA_CAELI: List<PrayerBlock> = listOf(
+        PrayerBlock(
+            listOf(
+                Verse("○", "하늘의 모후님, 기뻐하소서. 알렐루야.", false),
+                Verse("●", "태중에 모시던 아드님께서, 알렐루야.", true)
+            )
+        ),
+        PrayerBlock(
+            listOf(
+                Verse("○", "말씀하신 대로 부활하셨나이다. 알렐루야.", false),
+                Verse("●", "저희를 위하여 하느님께 빌어 주소서. 알렐루야.", true)
+            )
+        ),
+        PrayerBlock(
+            listOf(
+                Verse("○", "동정 마리아님, 기뻐하시며 즐거워하소서. 알렐루야.", false),
+                Verse("●", "주님께서 참으로 부활하셨나이다. 알렐루야.", true)
+            )
+        ),
+        PrayerBlock(
+            listOf(Verse("┼", "기도합시다.", false)),
+            "하느님, 성자 우리 주 예수 그리스도의 부활로 온 세상을 기쁘게 하셨으니, " +
+                "성자의 어머니 동정 마리아의 도움으로 영생의 즐거움을 얻게 하소서. " +
+                "우리 주 그리스도를 통하여 비나이다."
+        ),
+        PrayerBlock(
+            listOf(
+                Verse("◎", "아멘.", true)
+            )
+        )
+    )
+
+    /** 전례 시기에 맞는 기도문 블록. */
+    fun blocksFor(easterSeason: Boolean): List<PrayerBlock> =
+        if (easterSeason) REGINA_CAELI else ANGELUS
 }

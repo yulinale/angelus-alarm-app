@@ -1,7 +1,6 @@
 package com.joseph.angelus
 
 import android.animation.ObjectAnimator
-import android.animation.PropertyValuesHolder
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Intent
@@ -11,6 +10,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -18,16 +18,23 @@ import android.widget.TextView
 
 /**
  * 잠금화면 위에 바로 뜨는 알람 화면.
- * 큰 버튼 3개(종소리 끄기 · 기도 시작 / 종소리만 끄기 / 실행 멈추기)와 삼종기도 기도문 표시.
+ * - 종이 울리는 중: bg_bell 배경화면 + 큰 버튼 3개(종소리 끄기 · 기도 시작 / 종소리만 끄기 / 실행 멈추기)
+ * - 기도 재생 중: bg_prayer 배경화면 + 삼종기도(부활 시기에는 부활 삼종기도) 기도문
  */
 class AlarmActivity : Activity() {
 
+    private lateinit var bgImage: ImageView
+    private lateinit var scrim: View
     private lateinit var slotPill: TextView
+    private lateinit var titleText: TextView
     private lateinit var stateText: TextView
     private lateinit var hintText: TextView
-    private lateinit var bellImage: ImageView
+    private lateinit var bellSpacer: View
+    private lateinit var prayerScroll: ScrollView
+    private lateinit var prayerButton: TextView
 
     private var sawActive = false
+    private var currentBgBell: Boolean? = null
     private var pulse: ObjectAnimator? = null
 
     private val stateListener: (AlarmService.State, String) -> Unit = { st, label ->
@@ -95,38 +102,105 @@ class AlarmActivity : Activity() {
     }
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundResource(R.drawable.bg_alarm)
-            fitsSystemWindows = true
-            setPadding(dp(22), dp(18), dp(22), dp(18))
-        }
+        val easter = LiturgicalSeason.isEasterSeason()
+
+        val root = FrameLayout(this)
         setContentView(root)
+
+        // 배경화면 (전체화면) + 가독성용 어두운 그라데이션 스크림
+        bgImage = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setImageResource(R.drawable.bg_prayer)
+        }
+        root.addView(
+            bgImage,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        scrim = View(this).apply { setBackgroundResource(R.drawable.scrim_prayer) }
+        root.addView(
+            scrim,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            fitsSystemWindows = true
+            setPadding(dp(22), dp(20), dp(22), dp(16))
+        }
+        root.addView(
+            content,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
 
         slotPill = tv("삼종기도", 15f, R.color.gold, true, Gravity.CENTER).apply {
             setBackgroundResource(R.drawable.bg_pill)
             setPadding(dp(16), dp(6), dp(16), dp(6))
         }
-        root.addView(slotPill, root.paramsWrap(gravity = Gravity.CENTER_HORIZONTAL))
+        content.addView(slotPill, content.paramsWrap(gravity = Gravity.CENTER_HORIZONTAL))
 
-        val title = tv("삼종기도", 31f, R.color.cream, true, Gravity.CENTER)
-        root.addView(title, root.paramsMatch(topDp = 8))
-
-        bellImage = ImageView(this).apply {
-            setImageResource(R.drawable.ic_bell_large)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-        }
-        root.addView(bellImage, root.paramsMatch(topDp = 6, heightPx = dp(88)))
+        titleText = tv(LiturgicalSeason.prayerTitle(), 31f, R.color.cream, true, Gravity.CENTER)
+        content.addView(titleText, content.paramsMatch(topDp = 8))
 
         stateText = tv("종소리가 울리고 있습니다", 21f, R.color.gold, true, Gravity.CENTER)
-        root.addView(stateText, root.paramsMatch(topDp = 8))
+        content.addView(stateText, content.paramsMatch(topDp = 8))
 
         hintText = tv("", 14f, R.color.cream_muted, false, Gravity.CENTER).apply {
             setLineSpacing(0f, 1.3f)
         }
-        root.addView(hintText, root.paramsMatch(topDp = 6))
+        content.addView(hintText, content.paramsMatch(topDp = 6))
 
-        val prayerButton = btn(
+        // 가운데 영역: 종소리 중엔 배경화면의 종을 보여 주고, 기도 중엔 기도문을 보여 준다.
+        val middleArea = FrameLayout(this)
+        val middleLp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        middleLp.topMargin = dp(8)
+        middleLp.bottomMargin = dp(8)
+
+        bellSpacer = View(this)
+        middleArea.addView(
+            bellSpacer,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        prayerScroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            setBackgroundResource(R.drawable.bg_verse)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        val prayerContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        prayerScroll.addView(
+            prayerContainer,
+            ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        renderPrayer(this, prayerContainer, 16f, easter)
+        middleArea.addView(
+            prayerScroll,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        prayerScroll.visibility = View.GONE
+
+        content.addView(middleArea, middleLp)
+
+        prayerButton = btn(
             "종소리 끄기 · 기도 시작",
             22f,
             R.drawable.bg_button_primary,
@@ -136,7 +210,7 @@ class AlarmActivity : Activity() {
         prayerButton.setOnClickListener {
             AlarmService.send(this, AlarmService.ACTION_START_PRAYER)
         }
-        root.addView(prayerButton, root.paramsMatch(topDp = 16, heightPx = dp(72)))
+        content.addView(prayerButton, content.paramsMatch(topDp = 8, heightPx = dp(72)))
 
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val bellOffButton = btn(
@@ -163,54 +237,46 @@ class AlarmActivity : Activity() {
         }
         row.addView(bellOffButton, row.paramsWeight(1f, rightDp = 5, heightPx = dp(60)))
         row.addView(stopButton, row.paramsWeight(1f, leftDp = 5, heightPx = dp(60)))
-        root.addView(row, root.paramsMatch(topDp = 10, heightPx = dp(60)))
-
-        val divider = View(this).apply { setBackgroundColor(getColor(R.color.border)) }
-        root.addView(divider, root.paramsMatch(topDp = 16, heightPx = dp(1)))
-
-        val prayerTitle = tv("삼종기도 기도문", 14f, R.color.gold, true, Gravity.CENTER)
-        root.addView(prayerTitle, root.paramsMatch(topDp = 12))
-
-        val scroll = ScrollView(this).apply { isFillViewport = true }
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(4), 0, dp(8))
-        }
-        scroll.addView(
-            container,
-            ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        )
-        renderPrayer(this, container, 16f)
-
-        val scrollLp = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            0,
-            1f
-        )
-        scrollLp.topMargin = dp(6)
-        root.addView(scroll, scrollLp)
+        content.addView(row, content.paramsMatch(topDp = 10, heightPx = dp(60)))
 
         val source = tv(Prayer.SOURCE, 11f, R.color.cream_muted, false, Gravity.CENTER)
-        root.addView(source, root.paramsMatch(topDp = 4))
+        content.addView(source, content.paramsMatch(topDp = 12))
     }
 
     private fun applyState(st: AlarmService.State, label: String) {
         updateLabel(label)
+        val easter = LiturgicalSeason.isEasterSeason()
+        val title = LiturgicalSeason.prayerTitle()
+
         when (st) {
             AlarmService.State.RINGING -> {
+                switchBackground(true)
+                titleText.text = title
                 stateText.text = "종소리가 울리고 있습니다"
-                hintText.text = "‘종소리 끄기 · 기도 시작’을 누르면 종소리가 바로 멈추고\n선택한 배경음악으로 삼종기도가 시작됩니다."
+                hintText.text = "‘종소리 끄기 · 기도 시작’을 누르면 종소리가 바로 멈추고\n" +
+                    "선택한 배경음악으로 ${if (easter) "부활 삼종기도" else "삼종기도"}가 시작됩니다."
+                bellSpacer.visibility = View.VISIBLE
+                prayerScroll.visibility = View.GONE
+                prayerButton.alpha = 1f
+                prayerButton.isClickable = true
+                prayerButton.text = "종소리 끄기 · 기도 시작"
                 startPulse()
             }
             AlarmService.State.PRAYING -> {
-                stateText.text = "삼종기도를 바치고 있습니다"
+                switchBackground(false)
+                titleText.text = title
+                stateText.text = if (easter) "부활 삼종기도를 바치고 있습니다" else "삼종기도를 바치고 있습니다"
                 hintText.text = "기도 낭송이 끝나면 저절로 멈춥니다.\n‘실행 멈추기’를 누르면 바로 멈춥니다."
+                bellSpacer.visibility = View.GONE
+                prayerScroll.visibility = View.VISIBLE
+                prayerButton.alpha = 0.45f
+                prayerButton.isClickable = false
+                prayerButton.text = "기도 낭송 중"
                 stopPulse()
             }
             AlarmService.State.IDLE -> {
+                switchBackground(false)
+                titleText.text = title
                 stateText.text = "대기 중"
                 hintText.text = ""
                 stopPulse()
@@ -218,14 +284,17 @@ class AlarmActivity : Activity() {
         }
     }
 
+    private fun switchBackground(bell: Boolean) {
+        if (currentBgBell == bell) return
+        currentBgBell = bell
+        bgImage.setImageResource(if (bell) R.drawable.bg_bell else R.drawable.bg_prayer)
+        scrim.setBackgroundResource(if (bell) R.drawable.scrim_bell else R.drawable.scrim_prayer)
+    }
+
     private fun startPulse() {
         if (pulse != null) return
-        val anim = ObjectAnimator.ofPropertyValuesHolder(
-            bellImage,
-            PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.10f),
-            PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.10f)
-        ).apply {
-            duration = 650
+        val anim = ObjectAnimator.ofFloat(stateText, View.ALPHA, 1f, 0.55f).apply {
+            duration = 700
             repeatMode = ValueAnimator.REVERSE
             repeatCount = ValueAnimator.INFINITE
         }
@@ -236,7 +305,6 @@ class AlarmActivity : Activity() {
     private fun stopPulse() {
         pulse?.cancel()
         pulse = null
-        bellImage.scaleX = 1f
-        bellImage.scaleY = 1f
+        stateText.alpha = 1f
     }
 }

@@ -63,6 +63,16 @@ object Prefs {
         else -> R.raw.prayer_organ
     }
 
+    /** 전례 시기에 맞는 낭송 음성: 부활 시기에는 부활 삼종기도 음성(regina_*). */
+    fun prayerRawRes(key: String, easterSeason: Boolean): Int {
+        if (!easterSeason) return bgmRawRes(key)
+        return when (key) {
+            BGM_GREGORIAN -> R.raw.regina_gregorian
+            BGM_VOICE -> R.raw.regina_voice
+            else -> R.raw.regina_organ
+        }
+    }
+
     fun bgmLabel(key: String): String = when (key) {
         BGM_GREGORIAN -> "그레고리오 성가"
         BGM_VOICE -> "목소리만"

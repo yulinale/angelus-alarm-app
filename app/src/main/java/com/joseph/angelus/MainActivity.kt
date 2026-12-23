@@ -17,7 +17,10 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -36,6 +39,7 @@ class MainActivity : Activity() {
 
     private lateinit var clockText: TextView
     private lateinit var statusBadge: TextView
+    private lateinit var seasonBadge: TextView
     private lateinit var bgmLabel: TextView
     private lateinit var masterButton: TextView
     private lateinit var nextText: TextView
@@ -95,8 +99,33 @@ class MainActivity : Activity() {
     }
 
     private fun buildUi() {
+        val easter = LiturgicalSeason.isEasterSeason()
+
+        // 배경화면(bg_prayer) + 가독성용 스크림 위에 내용을 올린다.
+        val frame = FrameLayout(this)
+        setContentView(frame)
+
+        val bg = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setImageResource(R.drawable.bg_prayer)
+        }
+        frame.addView(
+            bg,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        val scrim = View(this).apply { setBackgroundResource(R.drawable.scrim_prayer) }
+        frame.addView(
+            scrim,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
         val scroll = ScrollView(this).apply {
-            setBackgroundResource(R.drawable.bg_main)
             isFillViewport = true
             clipToPadding = false
         }
@@ -105,17 +134,27 @@ class MainActivity : Activity() {
             setPadding(dp(20), dp(28), dp(20), dp(44))
         }
         scroll.addView(root)
-        setContentView(scroll)
+        frame.addView(
+            scroll,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
 
         // ---- 헤더 ----
         clockText = tv("--:--:--", 26f, R.color.gold, true, Gravity.CENTER)
         root.addView(clockText, root.paramsMatch())
 
-        val title = tv("삼종기도", 38f, R.color.cream, true, Gravity.CENTER)
+        val title = tv(LiturgicalSeason.prayerTitle(), 38f, R.color.cream, true, Gravity.CENTER)
         root.addView(title, root.paramsMatch(topDp = 6))
 
         val sub = tv(
-            "정해진 시간에 종이 계속 울리고,\n종소리를 끄면 바로 기도가 시작됩니다",
+            if (easter) {
+                "부활 시기입니다 · 정해진 시간에 종이 계속 울리고,\n종소리를 끄면 바로 부활 삼종기도가 시작됩니다"
+            } else {
+                "정해진 시간에 종이 계속 울리고,\n종소리를 끄면 바로 기도가 시작됩니다"
+            },
             15f,
             R.color.cream_muted,
             false,
@@ -129,9 +168,15 @@ class MainActivity : Activity() {
         }
         root.addView(statusBadge, root.paramsWrap(topDp = 12, gravity = Gravity.CENTER_HORIZONTAL))
 
+        seasonBadge = tv(LiturgicalSeason.seasonBadgeText(), 13f, R.color.gold, true, Gravity.CENTER).apply {
+            setBackgroundResource(R.drawable.bg_pill_off)
+            setPadding(dp(16), dp(6), dp(16), dp(6))
+        }
+        root.addView(seasonBadge, root.paramsWrap(topDp = 8, gravity = Gravity.CENTER_HORIZONTAL))
+
         val testButton = btn("종 울리기 (테스트)", 20f, R.drawable.bg_button_primary, R.color.gold_ink, 64)
         testButton.setOnClickListener { startTestRing() }
-        root.addView(testButton, root.paramsMatch(topDp = 16, heightPx = dp(64)))
+        root.addView(testButton, root.paramsMatch(topDp = 22, heightPx = dp(64)))
 
         // ---- 배경음악 선택 ----
         val bgmCard = card()
@@ -177,6 +222,13 @@ class MainActivity : Activity() {
             bgmButtons[option.first] = b
         }
         bgmCard.addView(bgmRow)
+
+        val bgmHint = tv(
+            "부활 시기(주님 부활 대축일 ~ 성령 강림 대축일)에는 부활 삼종기도 음성과 기도문이 자동으로 선택됩니다.",
+            12f,
+            R.color.cream_muted
+        ).apply { setLineSpacing(0f, 1.3f) }
+        bgmCard.addView(bgmHint, root.paramsMatch(topDp = 10))
 
         // ---- 매일 예약 실행 · 시간 조정 ----
         val schedCard = card()
@@ -295,23 +347,39 @@ class MainActivity : Activity() {
         ).apply { setLineSpacing(0f, 1.3f) }
         permCard.addView(permHint, root.paramsMatch(topDp = 10))
 
-        // ---- 삼종기도 기도문 ----
+        // ---- 삼종기도 / 부활 삼종기도 기도문 (전례 시기 자동) ----
         val prayerCard = card()
         root.addView(prayerCard, root.paramsMatch(topDp = 14))
-        prayerCard.addView(tv("삼종기도 기도문", 18f, R.color.cream, true))
+        prayerCard.addView(tv(if (easter) "부활 삼종기도 기도문" else "삼종기도 기도문", 18f, R.color.cream, true))
         val pNote = tv(
-            "부활 시기(주님 부활 대축일 ~ 성령 강림 대축일)에는 부활 삼종기도를 바칩니다.",
+            if (easter) {
+                "지금은 부활 시기입니다 — 별도로 선택하지 않아도 부활 삼종기도 기도문과 음성이 자동으로 바뀝니다. (성령 강림 대축일까지)"
+            } else {
+                "부활 시기(주님 부활 대축일 ~ 성령 강림 대축일)에는 자동으로 부활 삼종기도로 바뀝니다."
+            },
             12f,
-            R.color.cream_muted
-        )
+            if (easter) R.color.gold else R.color.cream_muted
+        ).apply { setLineSpacing(0f, 1.3f) }
         prayerCard.addView(pNote, root.paramsMatch(topDp = 4, bottomDp = 12))
 
         val prayerContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         prayerCard.addView(prayerContainer)
-        renderPrayer(this, prayerContainer, 16f)
+        renderPrayer(this, prayerContainer, 16f, easter)
 
         val src = tv(Prayer.SOURCE, 11f, R.color.cream_muted, false, Gravity.CENTER)
         prayerCard.addView(src, root.paramsMatch(topDp = 4))
+
+        // ---- 함께 기도하기 ----
+        val shareCard = card()
+        root.addView(shareCard, root.paramsMatch(topDp = 14))
+        shareCard.addView(tv("함께 기도하기", 18f, R.color.cream, true))
+        val shareText = tv(
+            "가족·교우분께 이 앱(APK 파일)을 전달하면 누구나 같은 앱을 설치해 함께 기도할 수 있어요.\n" +
+                "계정이나 개인정보 없이 오프라인에서도 그대로 동작합니다.",
+            14f,
+            R.color.cream_muted
+        ).apply { setLineSpacing(0f, 1.35f) }
+        shareCard.addView(shareText, root.paramsMatch(topDp = 8))
     }
 
     // ---- 동작 ---------------------------------------------------------------
@@ -405,6 +473,7 @@ class MainActivity : Activity() {
     // ---- 화면 갱신 -----------------------------------------------------------
     private fun refreshAll() {
         clockText.text = clockFormat.format(Date())
+        seasonBadge.text = LiturgicalSeason.seasonBadgeText()
         refreshBgmUi()
         refreshScheduleUi()
         refreshPermissionUi()

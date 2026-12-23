@@ -107,9 +107,14 @@ private fun Context.verseView(
     }
 }
 
-/** 삼종기도 기도문을 컨테이너에 그립니다. */
-fun renderPrayer(ctx: Context, container: LinearLayout, sizeSp: Float = 16f) {
-    for (block in Prayer.ANGELUS) {
+/** 삼종기도(또는 부활 삼종기도) 기도문을 컨테이너에 그립니다. */
+fun renderPrayer(
+    ctx: Context,
+    container: LinearLayout,
+    sizeSp: Float = 16f,
+    easterSeason: Boolean = LiturgicalSeason.isEasterSeason()
+) {
+    for (block in Prayer.blocksFor(easterSeason)) {
         val blockView = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
         for (verse in block.verses) {

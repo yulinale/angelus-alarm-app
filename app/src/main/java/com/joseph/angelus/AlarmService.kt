@@ -144,7 +144,9 @@ class AlarmService : Service() {
         stopBellOnly()
 
         val bgm = Prefs.bgm(this)
-        val resId = Prefs.bgmRawRes(bgm)
+        // 부활 시기(주님 부활 대축일 ~ 성령 강림 대축일)에는 부활 삼종기도 음성을 자동 선택
+        val easter = LiturgicalSeason.isEasterSeason()
+        val resId = Prefs.prayerRawRes(bgm, easter)
 
         acquireWakeLock(WAKE_TIMEOUT_MS)
 
@@ -297,12 +299,12 @@ class AlarmService : Service() {
         val full = fullScreenIntent()
         val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_bell)
-            .setContentTitle(if (st == State.RINGING) "삼종기도 — 종소리" else "삼종기도 — 기도 낭송")
+            .setContentTitle(if (st == State.RINGING) "삼종기도 — 종소리" else "${LiturgicalSeason.prayerTitle()} — 기도 낭송")
             .setContentText(
                 if (st == State.RINGING) {
                     "$currentText · 종소리가 울리고 있습니다"
                 } else {
-                    "$currentText · ${Prefs.bgmLabel(Prefs.bgm(this))} 배경음악으로 낭송 중"
+                    "$currentText · ${LiturgicalSeason.prayerTitle()} · ${Prefs.bgmLabel(Prefs.bgm(this))} 배경음악으로 낭송 중"
                 }
             )
             .setOngoing(true)

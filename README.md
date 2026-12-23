@@ -12,9 +12,12 @@
   - **종소리만 끄기**: 기도를 시작하지 않고 종소리만 멈춥니다.
   - **실행 멈추기**: 종소리·기도 음성·서비스 전체를 즉시 멈추고 대기 상태로 돌아갑니다.
 - **배경음악 3종 택1** (`SharedPreferences` 저장): 성당 오르간(`prayer_organ.mp3`), 그레고리오 성가(`prayer_gregorian.mp3`), 목소리만(`prayer_voice.mp3`).
+- **전례 시기 자동 인식(`LiturgicalSeason`)**: Meeus/Jones/Butcher 부활절 계산법(Computus)으로 매년 주님 부활 대축일과 성령 강림 대축일(+49일)을 계산해, 그 기간에는 별도 선택 없이 자동으로 **부활 삼종기도**(기도문·제목·안내 배지·`regina_organ/gregorian/voice.mp3` 음성)로 바뀝니다. 그 밖의 시기에는 일반 삼종기도(`prayer_*.mp3`).
+- **배경화면**: 종이 울리는 중에는 `bg_bell`(성당 종탑의 종), 기도 중·대기 화면에는 `bg_prayer`(촛불 밝힌 성당 내부) 배경화면 + 가독성용 어두운 그라데이션 스크림.
 - **잠금화면/전체화면 알람 UI**: `AlarmActivity`에 `setShowWhenLocked` + `setTurnScreenOn` + `FLAG_KEEP_SCREEN_ON`, 알림의 Full-Screen Intent 사용. 큰 버튼 3개와 삼종기도 기도문(한국천주교주교회의 『가톨릭 기도서』 개정판) 표시.
 - **포그라운드 서비스**: `AlarmService` — `MediaPlayer`(종소리 `USAGE_ALARM`, 기도 `USAGE_MEDIA`), WakeLock(15분 타임아웃), 알림 액션 버튼, Android 13+ `POST_NOTIFICATIONS`·`SCHEDULE_EXACT_ALARM` 안내/요청.
-- **디자인**: 성당 네이비 `#171C2B` + 촛불 골드 `#E4BE6E` + 크림 텍스트 `#F7F1E3`, 큰 글씨와 48dp 이상 버튼.
+- **디자인**: 성당 네이비 `#171C2B` + 촛불 골드 `#E4BE6E` + 크림 텍스트 `#F7F1E3`, 큰 글씨와 48dp 이상 버튼. 앱 아이콘은 황금 종(`mipmap-*/ic_launcher.png`, `ic_launcher_round.png`).
+- **나눔**: 계정·개인정보 없이 오프라인 완전 독립 동작. APK 파일을 가족·교우분께 전달하면 누구나 같은 앱을 설치해 함께 기도할 수 있습니다.
 
 ## 빌드 (GitHub Actions)
 
@@ -41,8 +44,12 @@ app/src/main/java/com/joseph/angelus/
   AlarmReceiver.kt     알람 시각 수신 → 서비스 시작 + 다음 날 재예약
   BootReceiver.kt      재부팅/시간 변경 후 재등록
   Prefs.kt             SharedPreferences 저장소
-  Prayer.kt            삼종기도 기도문
+  Prayer.kt            삼종기도 · 부활 삼종기도 기도문
+  LiturgicalSeason.kt  부활 시기 자동 판정 (부활 대축일 ~ 성령 강림 대축일)
   Ui.kt                공용 UI 도우미
 app/src/main/res/raw/
-  bell_loop.mp3, prayer_organ.mp3, prayer_gregorian.mp3, prayer_voice.mp3
+  bell_loop.mp3, prayer_organ.mp3, prayer_gregorian.mp3, prayer_voice.mp3,
+  regina_organ.mp3, regina_gregorian.mp3, regina_voice.mp3
+app/src/main/res/drawable-nodpi/
+  bg_bell.jpg, bg_prayer.jpg
 ```
