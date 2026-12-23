@@ -138,7 +138,7 @@ fun renderPrayer(
             val body = TextView(ctx).apply {
                 text = block.body
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
-                setTextColor(getColor(R.color.hail_text))
+                setTextColor(ctx.getColor(R.color.hail_text))
                 setLineSpacing(0f, 1.35f)
                 includeFontPadding = false
                 setBackgroundResource(R.drawable.bg_verse)
