@@ -107,15 +107,30 @@ private fun Context.verseView(
     }
 }
 
-/** 삼종기도(또는 부활 삼종기도) 기도문을 컨테이너에 그립니다. */
+/** 기도문 블록(view) 하나 — 현재 구절 강조·자동 스크롤을 위해 루트 뷰를 보관한다. */
+class PrayerBlockUi(val root: LinearLayout, val textViews: List<TextView>)
+
+/**
+ * 삼종기도(또는 부활 삼종기도) 기도문을 컨테이너에 그립니다.
+ * highlightable = true이면 각 블록을 테두리 카드 모양으로 그려 AlarmActivity에서 현재 구절을 강조할 수 있습니다.
+ */
 fun renderPrayer(
     ctx: Context,
     container: LinearLayout,
     sizeSp: Float = 16f,
-    easterSeason: Boolean = LiturgicalSeason.isEasterSeason()
-) {
+    easterSeason: Boolean = LiturgicalSeason.isEasterSeason(),
+    highlightable: Boolean = false
+): List<PrayerBlockUi> {
+    val blocks = ArrayList<PrayerBlockUi>()
     for (block in Prayer.blocksFor(easterSeason)) {
-        val blockView = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val blockView = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            if (highlightable) {
+                setPadding(ctx.dp(12), ctx.dp(8), ctx.dp(12), ctx.dp(8))
+                setBackgroundResource(R.drawable.bg_verse_block)
+            }
+        }
+        val textViews = ArrayList<TextView>()
 
         for (verse in block.verses) {
             val v = ctx.verseView(
@@ -125,6 +140,7 @@ fun renderPrayer(
                 sizeSp = sizeSp + 1f,
                 bold = !verse.isResponse
             )
+            textViews.add(v)
             blockView.addView(
                 v,
                 LinearLayout.LayoutParams(
@@ -144,6 +160,7 @@ fun renderPrayer(
                 setBackgroundResource(R.drawable.bg_verse)
                 setPadding(ctx.dp(12), ctx.dp(10), ctx.dp(12), ctx.dp(10))
             }
+            textViews.add(body)
             blockView.addView(
                 body,
                 LinearLayout.LayoutParams(
@@ -163,5 +180,7 @@ fun renderPrayer(
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = ctx.dp(14) }
         )
+        blocks.add(PrayerBlockUi(blockView, textViews))
     }
+    return blocks
 }

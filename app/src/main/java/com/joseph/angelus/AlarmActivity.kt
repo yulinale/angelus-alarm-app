@@ -6,6 +6,8 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -19,9 +21,15 @@ import android.widget.TextView
 /**
  * 잠금화면 위에 바로 뜨는 알람 화면.
  * - 종이 울리는 중: bg_bell 배경화면 + 큰 버튼 3개(종소리 끄기 · 기도 시작 / 종소리만 끄기 / 실행 멈추기)
- * - 기도 재생 중: bg_prayer 배경화면 + 삼종기도(부활 시기에는 부활 삼종기도) 기도문
+ * - 기도 재생 중: bg_prayer 배경화면 + 삼종기도(부활 시기에는 부활 삼종기도) 기도문.
+ *   낭송 위치에 맞춰 현재 구절을 황금빛으로 강조하고, 구절이 바뀔 때마다 자동으로 그 구절이
+ *   화면 위쪽(약 22% 지점)으로 올라오게 부드럽게 스크롤한다.
  */
 class AlarmActivity : Activity() {
+
+    companion object {
+        private const val SCROLL_ANCHOR_RATIO = 0.22f
+    }
 
     private lateinit var bgImage: ImageView
     private lateinit var scrim: View
@@ -32,6 +40,20 @@ class AlarmActivity : Activity() {
     private lateinit var bellSpacer: View
     private lateinit var prayerScroll: ScrollView
     private lateinit var prayerButton: TextView
+
+    private val prayerBlocks = ArrayList<PrayerBlockUi>()
+    private var currentBlockIndex = -1
+
+    private val progressHandler = Handler(Looper.getMainLooper())
+
+    /** 기도 낭송 중 250ms마다 서비스의 재생 위치를 읽어 현재 구절을 강조·자동 스크롤한다. */
+    private val progressPoller = object : Runnable {
+        override fun run() {
+            if (AlarmService.state != AlarmService.State.PRAYING) return
+            updatePrayerProgress(forceScroll = false)
+            progressHandler.postDelayed(this, AlarmService.PRAYER_PROGRESS_INTERVAL_MS)
+        }
+    }
 
     private var sawActive = false
     private var currentBgBell: Boolean? = null
@@ -69,10 +91,12 @@ class AlarmActivity : Activity() {
     override fun onPause() {
         super.onPause()
         AlarmService.removeListener(stateListener)
+        progressHandler.removeCallbacks(progressPoller)
     }
 
     override fun onDestroy() {
         stopPulse()
+        progressHandler.removeCallbacks(progressPoller)
         super.onDestroy()
     }
 
@@ -188,7 +212,10 @@ class AlarmActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         )
-        renderPrayer(this, prayerContainer, 16f, easter)
+        renderPrayer(this, prayerContainer, 16f, easter, highlightable = true).also { blocks ->
+            prayerBlocks.clear()
+            prayerBlocks.addAll(blocks)
+        }
         middleArea.addView(
             prayerScroll,
             FrameLayout.LayoutParams(
@@ -250,6 +277,7 @@ class AlarmActivity : Activity() {
 
         when (st) {
             AlarmService.State.RINGING -> {
+                stopPrayerTracking()
                 switchBackground(true)
                 titleText.text = title
                 stateText.text = "종소리가 울리고 있습니다"
@@ -273,14 +301,75 @@ class AlarmActivity : Activity() {
                 prayerButton.isClickable = false
                 prayerButton.text = "기도 낭송 중"
                 stopPulse()
+                startPrayerTracking()
             }
             AlarmService.State.IDLE -> {
+                stopPrayerTracking()
                 switchBackground(false)
                 titleText.text = title
                 stateText.text = "대기 중"
                 hintText.text = ""
                 stopPulse()
             }
+        }
+    }
+
+    // ---- 기도문 자동 스크롤 · 현재 구절 강조 ---------------------------------
+    private fun startPrayerTracking() {
+        progressHandler.removeCallbacks(progressPoller)
+        // 화면에 막 들어왔을 때(또는 중간에 다시 켜졌을 때) 현재 재생 위치의 구절로 바로 맞춘다.
+        updatePrayerProgress(forceScroll = true)
+        progressHandler.postDelayed(progressPoller, AlarmService.PRAYER_PROGRESS_INTERVAL_MS)
+    }
+
+    private fun stopPrayerTracking() {
+        progressHandler.removeCallbacks(progressPoller)
+    }
+
+    private fun updatePrayerProgress(forceScroll: Boolean) {
+        if (prayerBlocks.isEmpty()) return
+        val easter = AlarmService.prayerEaster
+        val idx = Prayer.blockIndexAt(AlarmService.prayerPositionMs, easter)
+            .coerceIn(0, prayerBlocks.size - 1)
+        if (idx == currentBlockIndex && !forceScroll) return
+        val changed = idx != currentBlockIndex
+        currentBlockIndex = idx
+
+        for (i in prayerBlocks.indices) {
+            val block = prayerBlocks[i].root
+            val active = i == idx
+            // 현재 구절은 밝게 + 황금빛 테두리, 지나간 구절은 차분하게, 아직 읽지 않은 구절은 중간 톤.
+            block.alpha = when {
+                active -> 1f
+                i < idx -> 0.5f
+                else -> 0.7f
+            }
+            block.setBackgroundResource(
+                if (active) R.drawable.bg_verse_block_active else R.drawable.bg_verse_block
+            )
+        }
+
+        if (changed || forceScroll) scrollBlockIntoView(idx)
+    }
+
+    /** 현재 구절이 화면 위쪽(약 22% 지점)에 오도록 부드럽게 자동 스크롤한다. */
+    private fun scrollBlockIntoView(index: Int, attempt: Int = 0) {
+        val block = prayerBlocks.getOrNull(index)?.root ?: return
+        prayerScroll.post {
+            val viewport = prayerScroll.height
+            val content = prayerScroll.getChildAt(0)?.height ?: 0
+            if (viewport <= 0 || content <= 0) {
+                // 아직 화면 배치가 끝나지 않았으면 잠시 뒤 다시 시도한다.
+                if (attempt < 5) {
+                    prayerScroll.postDelayed({ scrollBlockIntoView(index, attempt + 1) }, 100)
+                }
+                return@post
+            }
+            val maxScroll = (content + prayerScroll.paddingTop + prayerScroll.paddingBottom - viewport)
+                .coerceAtLeast(0)
+            val anchor = (viewport * SCROLL_ANCHOR_RATIO).toInt()
+            val target = (prayerScroll.paddingTop + block.top - anchor).coerceIn(0, maxScroll)
+            prayerScroll.smoothScrollTo(0, target)
         }
     }
 

@@ -12,7 +12,9 @@ import android.graphics.drawable.Icon
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import java.util.concurrent.CopyOnWriteArraySet
 
@@ -38,12 +40,30 @@ class AlarmService : Service() {
 
         private const val WAKE_TIMEOUT_MS = 15 * 60 * 1000L
 
+        /** 기도 낭송 재생 위치를 갱신하는 간격(250ms). AlarmActivity의 현재 구절 강조·자동 스크롤에 쓴다. */
+        const val PRAYER_PROGRESS_INTERVAL_MS = 250L
+
         @Volatile
         var state: State = State.IDLE
             private set
 
         @Volatile
         var currentLabel: String = "삼종기도"
+            private set
+
+        /** 기도 낭송의 현재 재생 위치(ms). 기도 재생 중에만 갱신된다. */
+        @Volatile
+        var prayerPositionMs: Long = 0L
+            private set
+
+        /** 기도 낭송 파일의 전체 길이(ms). */
+        @Volatile
+        var prayerDurationMs: Long = 0L
+            private set
+
+        /** 현재 재생 중인 기도가 부활 삼종기도(부활 시기)인지. */
+        @Volatile
+        var prayerEaster: Boolean = false
             private set
 
         /** 화면(AlarmActivity)이 서비스 상태 변화를 받도록 등록한다. */
@@ -64,7 +84,7 @@ class AlarmService : Service() {
             for (l in listeners) l(newState, label)
         }
 
-        /** 종소리 시작 (테스트 버튼 또는 AlarmReceiver). */
+        /** 종소리 시작 (미리 듣기 버튼 또는 AlarmReceiver). */
         fun startRing(context: Context, slot: Int, label: String = Prefs.slotLabel(slot)) {
             val i = Intent(context, AlarmService::class.java).apply {
                 action = ACTION_RING
@@ -87,6 +107,23 @@ class AlarmService : Service() {
 
     private var currentSlot: Int = 0
     private var currentText: String = "삼종기도"
+
+    private val progressHandler = Handler(Looper.getMainLooper())
+
+    /** 기도 낭송 중 250ms마다 재생 위치를 갱신해 화면(AlarmActivity)이 현재 구절을 따라가게 한다. */
+    private val progressTicker = object : Runnable {
+        override fun run() {
+            val mp = prayerPlayer
+            if (mp == null || state != State.PRAYING) return
+            try {
+                prayerPositionMs = mp.currentPosition.toLong().coerceAtLeast(0L)
+                val d = mp.duration
+                if (d > 0) prayerDurationMs = d.toLong()
+            } catch (_: Exception) {
+            }
+            progressHandler.postDelayed(this, PRAYER_PROGRESS_INTERVAL_MS)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -130,6 +167,17 @@ class AlarmService : Service() {
 
     // ---- 종소리 끄기 · 기도 시작 ---------------------------------------------
     private fun handleStartPrayer() {
+        val bgm = Prefs.bgm(this)
+        // 부활 시기(주님 부활 대축일 ~ 성령 강림 대축일)에는 부활 삼종기도 음성을 자동 선택
+        val easter = LiturgicalSeason.isEasterSeason()
+        val resId = Prefs.prayerRawRes(bgm, easter)
+
+        // 새 낭송 시작 — 재생 위치를 0으로 초기화하고, 화면이 현재 구절을 바로 잡도록 시기를 먼저 알린다.
+        stopProgressTicker()
+        prayerPositionMs = 0L
+        prayerDurationMs = 0L
+        prayerEaster = easter
+
         if (state == State.IDLE) {
             currentText = "삼종기도"
             publish(State.PRAYING, currentText)
@@ -143,25 +191,38 @@ class AlarmService : Service() {
         // 종소리를 즉시 멈추고 기도 낭송을 바로 재생한다.
         stopBellOnly()
 
-        val bgm = Prefs.bgm(this)
-        // 부활 시기(주님 부활 대축일 ~ 성령 강림 대축일)에는 부활 삼종기도 음성을 자동 선택
-        val easter = LiturgicalSeason.isEasterSeason()
-        val resId = Prefs.prayerRawRes(bgm, easter)
-
         acquireWakeLock(WAKE_TIMEOUT_MS)
 
+        // 종소리와 같은 알람 볼륨(USAGE_ALARM)으로 재생 — 폰이 진동·무음 모드이거나
+        // 미디어 볼륨이 0이어도 기도 낭송이 알람 볼륨으로 들린다.
         prayerPlayer = playRaw(
             resId = resId,
-            usage = AudioAttributes.USAGE_MEDIA,
-            contentType = AudioAttributes.CONTENT_TYPE_MUSIC,
+            usage = AudioAttributes.USAGE_ALARM,
+            contentType = AudioAttributes.CONTENT_TYPE_SPEECH,
             looping = false,
             onDone = { finishAll() }
         )
+        prayerPlayer?.let { mp ->
+            try {
+                val d = mp.duration
+                if (d > 0) prayerDurationMs = d.toLong()
+            } catch (_: Exception) {
+            }
+        }
+        progressHandler.removeCallbacks(progressTicker)
+        progressHandler.post(progressTicker)
+    }
+
+    private fun stopProgressTicker() {
+        progressHandler.removeCallbacks(progressTicker)
     }
 
     // ---- 전체 정지 -----------------------------------------------------------
     private fun finishAll() {
+        stopProgressTicker()
         releasePlayers()
+        prayerPositionMs = 0L
+        prayerDurationMs = 0L
         releaseWakeLock()
         val label = currentText
         publish(State.IDLE, label)
@@ -170,7 +231,10 @@ class AlarmService : Service() {
     }
 
     override fun onDestroy() {
+        stopProgressTicker()
         releasePlayers()
+        prayerPositionMs = 0L
+        prayerDurationMs = 0L
         releaseWakeLock()
         if (state != State.IDLE) publish(State.IDLE, currentText)
         super.onDestroy()
@@ -221,6 +285,7 @@ class AlarmService : Service() {
     }
 
     private fun releasePlayers() {
+        stopProgressTicker()
         stopBellOnly()
         try {
             prayerPlayer?.stop()

@@ -30,7 +30,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-/** 메인 화면: 종 울리기(테스트), 배경음악 선택, 3개 슬롯 시각 조정, 예약 중단/다시 켜기, 권한 안내, 기도문. */
+/** 메인 화면: 종 울려보기(미리 듣기), 배경음악 선택, 3개 슬롯 시각 조정, 예약 중단/다시 켜기, 권한 안내, 기도문. */
 class MainActivity : Activity() {
 
     companion object {
@@ -174,9 +174,9 @@ class MainActivity : Activity() {
         }
         root.addView(seasonBadge, root.paramsWrap(topDp = 8, gravity = Gravity.CENTER_HORIZONTAL))
 
-        val testButton = btn("종 울리기 (테스트)", 20f, R.drawable.bg_button_primary, R.color.gold_ink, 64)
-        testButton.setOnClickListener { startTestRing() }
-        root.addView(testButton, root.paramsMatch(topDp = 22, heightPx = dp(64)))
+        val previewButton = btn("지금 바로 종 울려보기", 20f, R.drawable.bg_button_primary, R.color.gold_ink, 64)
+        previewButton.setOnClickListener { startPreviewRing() }
+        root.addView(previewButton, root.paramsMatch(topDp = 22, heightPx = dp(64)))
 
         // ---- 배경음악 선택 ----
         val bgmCard = card()
@@ -383,11 +383,11 @@ class MainActivity : Activity() {
     }
 
     // ---- 동작 ---------------------------------------------------------------
-    private fun startTestRing() {
-        AlarmService.startRing(this, 0, "테스트")
+    private fun startPreviewRing() {
+        AlarmService.startRing(this, 0, "미리 듣기")
         startActivity(
             Intent(this, AlarmActivity::class.java)
-                .putExtra(AlarmService.EXTRA_LABEL, "테스트")
+                .putExtra(AlarmService.EXTRA_LABEL, "미리 듣기")
         )
     }
 
