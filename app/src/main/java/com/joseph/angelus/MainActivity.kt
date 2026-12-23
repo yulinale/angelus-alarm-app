@@ -19,7 +19,6 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -48,13 +47,26 @@ class MainActivity : Activity() {
     private lateinit var btnExact: TextView
     private lateinit var btnBattery: TextView
 
-    private val bgmButtons = LinkedHashMap<String, TextView>()
+    private val bgmButtons = LinkedHashMap<String, LinearLayout>()
+    private val bgmChecks = LinkedHashMap<String, TextView>()
     private val slotCards = arrayOfNulls<LinearLayout>(3)
     private val slotTimeViews = arrayOfNulls<TextView>(3)
     private val slotToggleViews = arrayOfNulls<TextView>(3)
 
     private val handler = Handler(Looper.getMainLooper())
     private val clockFormat = SimpleDateFormat("HH:mm:ss", Locale.KOREA)
+
+    /** 알람 화면(AlarmActivity)을 이미 띄웠는지 — 같은 알람에 두 번 띄우지 않는다. */
+    private var alarmScreenShown = false
+
+    /**
+     * 앱이 화면에 떠 있는 동안(설정 화면을 보고 있을 때) 정시 알람이 울리면
+     * 곧바로 종소리 화면(AlarmActivity)으로 넘어가도록 서비스 상태를 지켜본다.
+     * (Android 10+에서는 앱이 앞에 떠 있으면 Full-Screen Intent만으로는 화면이 넘어가지 않는다.)
+     */
+    private val alarmStateListener: (AlarmService.State, String) -> Unit = { st, label ->
+        runOnUiThread { onAlarmServiceState(st, label) }
+    }
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -70,6 +82,20 @@ class MainActivity : Activity() {
         ensureNotificationPermission()
     }
 
+    override fun onStart() {
+        super.onStart()
+        // 화면이 보일 때마다 등록한다. addListener는 현재 상태를 즉시 한 번 알려 주므로,
+        // 앱을 열었을 때 이미 종이 울리는 중이거나 기도 중이면 바로 알람 화면으로 넘어간다.
+        alarmScreenShown = false
+        AlarmService.addListener(alarmStateListener)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        AlarmService.removeListener(alarmStateListener)
+        alarmScreenShown = false
+    }
+
     override fun onResume() {
         super.onResume()
         AlarmScheduler.scheduleAll(this)
@@ -81,6 +107,30 @@ class MainActivity : Activity() {
     override fun onPause() {
         super.onPause()
         handler.removeCallbacks(ticker)
+    }
+
+    private fun onAlarmServiceState(st: AlarmService.State, label: String) {
+        if (st == AlarmService.State.RINGING || st == AlarmService.State.PRAYING) {
+            if (isFinishing || isDestroyed) return
+            if (!alarmScreenShown) {
+                alarmScreenShown = true
+                openAlarmScreen(label)
+            }
+        } else {
+            alarmScreenShown = false
+        }
+    }
+
+    /** 종소리·기도 화면(AlarmActivity)을 앞으로 바로 띄운다. */
+    private fun openAlarmScreen(label: String) {
+        try {
+            startActivity(
+                Intent(this, AlarmActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    .putExtra(AlarmService.EXTRA_LABEL, label)
+            )
+        } catch (_: Exception) {
+        }
     }
 
     override fun onRequestPermissionsResult(
@@ -196,55 +246,71 @@ class MainActivity : Activity() {
         bgmHead.addView(bgmLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         bgmCard.addView(bgmHead)
 
-        val bgmRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        // 배경음악 선택 버튼 3개 — 가로 3등분 대신 세로 1줄 전체 너비 버튼 3개로 배치한다.
+        // 큰 글씨 설정(130%~200%)에서도 글자가 줄바꿈·잘림 없이 한 줄로 보이고 누르기도 쉽다.
+        val bgmList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val options = listOf(
             Prefs.BGM_ORGAN to "성당 오르간",
             Prefs.BGM_GREGORIAN to "그레고리오 성가",
             Prefs.BGM_VOICE to "목소리만"
         )
         for ((i, option) in options.withIndex()) {
-            val b = TextView(this).apply {
-                text = option.second
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                setTextColor(getColorStateList(R.color.bgm_text))
-                setTypeface(Typeface.DEFAULT_BOLD)
-                gravity = Gravity.CENTER
-                maxLines = 2
-                includeFontPadding = true
+            // 버튼 하나 = 전체 너비 행. 왼쪽에 이름, 선택되면 오른쪽에 ✓ 표시.
+            val rowButton = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 setBackgroundResource(R.drawable.bg_bgm_selector)
                 isClickable = true
                 isFocusable = true
-                // 고정 높이 대신 minHeight + WRAP_CONTENT + 위아래 12dp 여백 → 두 줄 쓰여도 잘리지 않는다.
-                minimumHeight = dp(64)
-                setPadding(dp(6), dp(12), dp(6), dp(12))
+                // 고정 높이 대신 minHeight + WRAP_CONTENT + 위아래 12dp 여백 → 큰 글씨에서도 잘리지 않는다.
+                minimumHeight = dp(52)
+                setPadding(dp(16), dp(12), dp(16), dp(12))
                 setOnClickListener {
                     Prefs.setBgm(this@MainActivity, option.first)
                     refreshBgmUi()
                 }
             }
-            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            lp.setMargins(dp(4), dp(10), dp(4), 0)
-            bgmRow.addView(b, lp)
-            bgmButtons[option.first] = b
-        }
-        // 세 버튼의 높이를 가장 긴 두 줄 버튼에 맞춰 균형 있게 맞춘다.
-        bgmRow.viewTreeObserver.addOnGlobalLayoutListener(
-            object : ViewTreeObserver.OnGlobalLayoutListener {
-                override fun onGlobalLayout() {
-                    val maxH = bgmButtons.values.maxOfOrNull { it.height } ?: 0
-                    if (maxH <= 0) return
-                    bgmRow.viewTreeObserver.removeOnGlobalLayoutListener(this)
-                    bgmButtons.values.forEach { b ->
-                        if (b.height != maxH) {
-                            val lp = b.layoutParams
-                            lp.height = maxH
-                            b.layoutParams = lp
-                        }
-                    }
-                }
+            val label = TextView(this).apply {
+                text = option.second
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                setTextColor(getColorStateList(R.color.bgm_text))
+                setTypeface(Typeface.DEFAULT_BOLD)
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                maxLines = 2
+                includeFontPadding = true
+                // 부모 행의 selected 상태를 그대로 물려받아 선택 시 어두운 글씨로 바뀐다.
+                isDuplicateParentStateEnabled = true
             }
-        )
-        bgmCard.addView(bgmRow)
+            rowButton.addView(
+                label,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            val check = TextView(this).apply {
+                text = "✓"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                setTextColor(getColorStateList(R.color.bgm_text))
+                setTypeface(Typeface.DEFAULT_BOLD)
+                gravity = Gravity.CENTER
+                includeFontPadding = true
+                isDuplicateParentStateEnabled = true
+            }
+            rowButton.addView(
+                check,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { leftMargin = dp(10) }
+            )
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            if (i > 0) lp.topMargin = dp(8)
+            bgmList.addView(rowButton, lp)
+            bgmButtons[option.first] = rowButton
+            bgmChecks[option.first] = check
+        }
+        bgmCard.addView(bgmList, root.paramsMatch(topDp = 10))
 
         val bgmHint = tv(
             "부활 시기(주님 부활 대축일 ~ 성령 강림 대축일)에는 부활 삼종기도 음성과 기도문이 자동으로 선택됩니다.",
@@ -408,10 +474,12 @@ class MainActivity : Activity() {
 
     // ---- 동작 ---------------------------------------------------------------
     private fun startPreviewRing() {
-        AlarmService.startRing(this, 0, "미리 듣기")
+        // 아래에서 AlarmActivity를 직접 띄우므로 리스너의 중복 실행은 막는다.
+        alarmScreenShown = true
+        AlarmService.startRing(this, 0, AlarmService.PREVIEW_LABEL)
         startActivity(
             Intent(this, AlarmActivity::class.java)
-                .putExtra(AlarmService.EXTRA_LABEL, "미리 듣기")
+                .putExtra(AlarmService.EXTRA_LABEL, AlarmService.PREVIEW_LABEL)
         )
     }
 
@@ -507,6 +575,9 @@ class MainActivity : Activity() {
     private fun refreshBgmUi() {
         val current = Prefs.bgm(this)
         for ((key, b) in bgmButtons) b.isSelected = key == current
+        for ((key, check) in bgmChecks) {
+            check.visibility = if (key == current) View.VISIBLE else View.INVISIBLE
+        }
         bgmLabel.text = Prefs.bgmLabel(current)
     }
 

@@ -123,10 +123,15 @@ class AlarmActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
-    private fun updateLabel(label: String?) {
+    private fun updateLabel(label: String?, st: AlarmService.State = AlarmService.state) {
         if (!label.isNullOrBlank()) {
             slotPill.text = label
         }
+        // 상단 배지(pill)는 정시 알람의 종소리 중에만 보여 준다.
+        // 미리 듣기이거나 기도 낭송 중에는 숨겨 기도문 공간을 더 확보한다.
+        val pillText = slotPill.text?.toString().orEmpty()
+        val showPill = st == AlarmService.State.RINGING && pillText != AlarmService.PREVIEW_LABEL
+        slotPill.visibility = if (showPill) View.VISIBLE else View.GONE
     }
 
     private fun buildUi() {
@@ -276,7 +281,7 @@ class AlarmActivity : Activity() {
     }
 
     private fun applyState(st: AlarmService.State, label: String) {
-        updateLabel(label)
+        updateLabel(label, st)
         val easter = LiturgicalSeason.isEasterSeason()
         val title = LiturgicalSeason.prayerTitle()
 

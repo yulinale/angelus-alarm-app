@@ -35,6 +35,9 @@ class AlarmService : Service() {
         const val EXTRA_SLOT = "slot"
         const val EXTRA_LABEL = "label"
 
+        /** ‘지금 바로 종 울려보기’(미리 듣기) 때 쓰는 라벨. 알람 화면 상단 배지에서 숨긴다. */
+        const val PREVIEW_LABEL = "미리 듣기"
+
         private const val CHANNEL_ID = "angelus_alarm_channel"
         private const val NOTIF_ID = 20261
 
@@ -153,6 +156,9 @@ class AlarmService : Service() {
         publish(State.RINGING, label)
         ensureChannel()
         goForeground(buildNotification(State.RINGING))
+        // Android 10+에서는 알림의 Full-Screen Intent가 자동 실행되지 않는 경우가 많아
+        // 서비스에서 직접 알람 화면을 띄워 본다. (앱이 앞에 떠 있거나 권한이 허용되면 바로 열린다. 막히면 조용히 넘어간다.)
+        launchAlarmActivity()
 
         bellPlayer = playRaw(
             resId = R.raw.bell_loop,
@@ -163,6 +169,22 @@ class AlarmService : Service() {
         )
 
         acquireWakeLock(WAKE_TIMEOUT_MS)
+    }
+
+    // ---- 알람 화면 바로 띄우기 -------------------------------------------------
+    private fun launchAlarmActivity() {
+        try {
+            val i = Intent(this, AlarmActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                )
+                putExtra(EXTRA_LABEL, currentText)
+            }
+            startActivity(i)
+        } catch (_: Exception) {
+        }
     }
 
     // ---- 종소리 끄기 · 기도 시작 ---------------------------------------------

@@ -13,10 +13,12 @@
   - **알람 볼륨 재생**: 종소리와 기도 낭송 모두 `AudioAttributes.USAGE_ALARM`으로 재생합니다. 폰이 진동·무음 모드이거나 미디어 볼륨이 0이어도 알람 볼륨으로 들립니다.
   - **종소리만 끄기**: 기도를 시작하지 않고 종소리만 멈춥니다.
   - **실행 멈추기**: 종소리·기도 음성·서비스 전체를 즉시 멈추고 대기 상태로 돌아갑니다.
-- **배경음악 3종 택1** (`SharedPreferences` 저장): 성당 오르간(`prayer_organ.mp3`), 그레고리오 성가(`prayer_gregorian.mp3`), 목소리만(`prayer_voice.mp3`).
+- **배경음악 3종 택1** (`SharedPreferences` 저장): 성당 오르간(`prayer_organ.mp3`), 그레고리오 성가(`prayer_gregorian.mp3`), 목소리만(`prayer_voice.mp3`). 세 버튼은 가로 3등분이 아니라 **세로 1줄 전체 너비 버튼 3개**로 배치해(간격 8dp, 최소 높이 52dp, 좌측 정렬) 큰 글씨 설정에서도 글자가 잘리지 않으며, 선택된 항목은 골드 배경 + 어두운 글씨 + 우측 `✓`로 표시됩니다(v1.3.0).
 - **전례 시기 자동 인식(`LiturgicalSeason`)**: Meeus/Jones/Butcher 부활절 계산법(Computus)으로 매년 주님 부활 대축일과 성령 강림 대축일(+49일)을 계산해, 그 기간에는 별도 선택 없이 자동으로 **부활 삼종기도**(기도문·제목·안내 배지·`regina_organ/gregorian/voice.mp3` 음성)로 바뀝니다. 그 밖의 시기에는 일반 삼종기도(`prayer_*.mp3`).
 - **배경화면**: 종이 울리는 중에는 `bg_bell`(성당 종탑의 종), 기도 중·대기 화면에는 `bg_prayer`(촛불 밝힌 성당 내부) 배경화면 + 가독성용 어두운 그라데이션 스크림.
 - **잠금화면/전체화면 알람 UI**: `AlarmActivity`에 `setShowWhenLocked` + `setTurnScreenOn` + `FLAG_KEEP_SCREEN_ON`, 알림의 Full-Screen Intent 사용. 종소리 중에는 큰 버튼 3개(`종소리 끄기 · 기도 시작` / `종소리만 끄기` / `실행 멈추기`), 기도 낭송 중에는 슬림한 `실행 멈추기` 버튼 하나와 삼종기도 기도문(한국천주교주교회의 『가톨릭 기도서』 개정판)을 표시합니다. 버튼은 고정 높이 대신 `minHeight` + `WRAP_CONTENT`라 큰 글씨 설정에서도 글자가 잘리지 않습니다(v1.2.0).
+- **정시 알람 시 화면 자동 전환(v1.3.0)**: Android 10+에서는 앱이 앞에 떠 있으면 Full-Screen Intent만으로 화면이 넘어가지 않으므로 3중으로 보완합니다 — ① `MainActivity`가 `onStart`/`onStop`에서 `AlarmService` 상태 리스너를 등록해 `RINGING`/`PRAYING`이 되면 즉시 `AlarmActivity`로 전환, ② `AlarmService.handleRing()`에서 알림 직후 `startActivity(AlarmActivity)` 직접 시도, ③ 알림 Full-Screen Intent 유지. `AlarmActivity`는 `launchMode="singleTop"` · `showWhenLocked="true"` · `turnScreenOn="true"`.
+- **알람 화면 상단 배지(v1.3.0)**: 기도 낭송 중(`PRAYING`)에는 상단 pill 배지를 숨겨 기도문 공간을 넓히고, `미리 듣기`(지금 바로 종 울려보기) 중에도 숨깁니다. 정시 알람 종소리 중에만 `아침 삼종` / `낮 삼종` / `저녁 삼종` 배지가 보입니다.
 - **포그라운드 서비스**: `AlarmService` — `MediaPlayer`(종소리·기도 모두 `USAGE_ALARM`), WakeLock(15분 타임아웃), 알림 액션 버튼, Android 13+ `POST_NOTIFICATIONS`·`SCHEDULE_EXACT_ALARM` 안내/요청.
 - **디자인**: 성당 네이비 `#171C2B` + 촛불 골드 `#E4BE6E` + 크림 텍스트 `#F7F1E3`, 큰 글씨와 48dp 이상 버튼. 앱 아이콘은 황금 종(`mipmap-*/ic_launcher.png`, `ic_launcher_round.png`).
 - **나눔**: 계정·개인정보 없이 오프라인 완전 독립 동작. APK 파일을 가족·교우분께 전달하면 누구나 같은 앱을 설치해 함께 기도할 수 있습니다.
